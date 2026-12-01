@@ -296,7 +296,8 @@ if [ "$MAC" = 1 ]; then
   DEFAULT_HOME="$HOME/Library/Application Support/CapetLocal"
 else
   RAM_GB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 ))
-  if [ "$RAM_GB" -lt 15 ]; then warn "$RAM_GB Go de RAM : 16 Go minimum conseillés, 32 Go pour les cartes de 10 à 12 Go."
+  if [ "$RAM_GB" -lt 15 ]; then warn "$RAM_GB Go de RAM : 16 Go minimum conseillés, 32 Go requis sur 8 Go de VRAM (conseillés sur 10 à 12 Go)."
+  elif [ "$VRAM_GB" -lt 10 ] && [ "$RAM_GB" -lt 28 ]; then warn "$RAM_GB Go de RAM avec $VRAM_GB Go de VRAM : 32 Go de RAM minimum sont requis pour le profil 8 Go."
   else ok "$RAM_GB Go de RAM"; fi
   DEFAULT_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/CapetLocal"
 fi

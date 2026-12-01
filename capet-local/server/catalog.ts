@@ -147,6 +147,12 @@ export interface CatalogModel {
    * ~3B parameters run per token, so it stays fast (12 GB card: 133 tok/s, 64K).
    */
   moe?: boolean;
+  /** Context kept by a MoE model when offloading experts (defaults to MOE_CTX = 64K). */
+  moeCtx?: number;
+  /** Always run the vision projector on the CPU to save ~1 GB of VRAM (e.g. 8 GB cards). */
+  forceVisionOnCpu?: boolean;
+  /** Minimum system RAM (GB) required when heavy MoE CPU offloading is needed (e.g. 28 for 32 GB PCs). */
+  minRamGb?: number;
   sampling: { temp: number; topP: number; topK: number; minP: number };
   /** OMP model "compat" block for this family. */
   ompCompat: Record<string, unknown>;
@@ -365,7 +371,40 @@ export const MODELS: CatalogModel[] = [
     mtp: true,
     moe: true,
     recommendedVramGb: 10,
+    minVramGb: 10,
+    kvKiBPerToken: 20,
+    sampling: QWEN36_SAMPLING,
+    ompCompat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens" },
+    reasoningEfforts: null,
+  },
+  {
+    id: "qwen36-35b-a3b-8go",
+    label: "Qwen3.6 35B-A3B — 8 Go (32 Go RAM)",
+    technical: "ByteShape · Qwen3.6 35B-A3B (MoE) · IQ4_XS 3,53 bpw · contexte 32K · vision CPU",
+    description: "Profil adapté aux cartes 8 Go de VRAM avec 32 Go de RAM minimum : contexte 32K et vision sur processeur pour garder de la marge VRAM.",
+    main: {
+      repo: "byteshape/Qwen3.6-35B-A3B-MTP-GGUF",
+      file: "Qwen3.6-35B-A3B-IQ4_XS-3.53bpw.gguf",
+      revision: BYTESHAPE_REVISION,
+      size: 15669422784,
+      sha256: "3e4c1ccd0f4c7246614f28050a07b5d005bcf95d19813485f6c10666d8d70696",
+      localName: "Qwen3.6-35B-A3B-IQ4_XS-3.53bpw.gguf",
+    },
+    mmproj: {
+      repo: "byteshape/Qwen3.6-35B-A3B-MTP-GGUF",
+      file: "mmproj-bf16.gguf",
+      revision: BYTESHAPE_REVISION,
+      size: 902822240,
+      sha256: "1c625f05cd52e90abc76a5f756226c3a5fe279593379c22f6c6846c970a0cd18",
+      localName: "Qwen3.6-35B-A3B-ByteShape-mmproj-bf16.gguf",
+    },
+    mtp: true,
+    moe: true,
+    moeCtx: 32768,
+    forceVisionOnCpu: true,
+    recommendedVramGb: 8,
     minVramGb: 8,
+    minRamGb: 28,
     kvKiBPerToken: 20,
     sampling: QWEN36_SAMPLING,
     ompCompat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens" },

@@ -199,9 +199,10 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
         {s.models.map((m) => {
           const running = m.download?.state === "running";
           const active = values.modelId === m.id;
+          const tierLabel = m.ramTooLow ? "Demande au moins 32 Go de RAM" : TIER_HINT[m.tier];
           const hint =
             progressText(m.download) ??
-            `${m.technical} — ${gb(m.sizeBytes)}\n${m.description ? `${m.description}\n` : ""}${TIER_HINT[m.tier]} · huggingface.co/${m.repo}`;
+            `${m.technical} — ${gb(m.sizeBytes)}\n${m.description ? `${m.description}\n` : ""}${tierLabel} · huggingface.co/${m.repo}`;
           if (!m.installed) {
             return (
               <SettingsAction
@@ -313,7 +314,7 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
               hint={
                 values.speculative === "dflash"
                   ? "Indisponible avec DFlash."
-                  : values.visionOnCpu
+                  : values.visionOnCpu || selected.features.forceVisionOnCpu
                     ? "Sur le processeur : aucune VRAM en plus."
                     : "Utilise environ 1 Go de VRAM en plus."
               }
@@ -325,8 +326,13 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
           {selected.features.vision && values.vision && values.speculative !== "dflash" && (
             <SettingsSwitch
               label="Vision sur le processeur"
-              hint="Libère environ 1 Go de VRAM, soit plus de contexte, mais chaque image est lue beaucoup plus lentement (jusqu'à une minute pour une capture d'écran sur un PC lent). À garder désactivé, sauf si le contexte manque."
-              value={values.visionOnCpu}
+              hint={
+                selected.features.forceVisionOnCpu
+                  ? "Activé automatiquement sur le profil 8 Go pour libérer ~1 Go de VRAM."
+                  : "Libère environ 1 Go de VRAM, soit plus de contexte, mais chaque image est lue beaucoup plus lentement (jusqu'à une minute pour une capture d'écran sur un PC lent). À garder désactivé, sauf si le contexte manque."
+              }
+              value={values.visionOnCpu || !!selected.features.forceVisionOnCpu}
+              disabled={!!selected.features.forceVisionOnCpu}
               onValueChange={(visionOnCpu) => save({ visionOnCpu })}
             />
           )}

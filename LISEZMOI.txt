@@ -6,7 +6,8 @@ Un agent de code qui tourne sur ta carte graphique, sans abonnement ni cloud.
 Ce qu'il faut
 -------------
 - Windows 10 ou 11, ou Linux (64 bits, x86_64), ou un Mac à puce Apple (M1 ou plus récent)
-- Une carte NVIDIA de 10 Go ou plus : RTX 3080, 2080 Ti, GTX 1080 Ti, cartes 12, 16 ou 24 Go
+- Une carte NVIDIA de 8 Go ou plus : RTX 4060/3070/3060 Ti 8 Go (avec 32 Go de RAM),
+  RTX 3080, 2080 Ti, GTX 1080 Ti, cartes 12, 16 ou 24 Go
   Pilote NVIDIA récent : 580 ou plus pour une RTX 50 ; sinon 551 ou plus sous Windows,
   570 ou plus sous Linux.
   Cartes AMD Radeon et Intel Arc (Windows), AMD (Linux) : prise en charge expérimentale
@@ -14,16 +15,17 @@ Ce qu'il faut
   Mac : prise en charge expérimentale (moteur Metal). La mémoire est partagée et macOS en
   laisse environ les deux tiers à l'IA : il faut 24 Go de mémoire pour les modèles
   « 16 Go », 36 Go ou plus pour les modèles « 24 Go » (32 Go : modèles « 16 Go » conseillés).
-- 16 Go de RAM minimum, 32 Go conseillés (surtout avec une carte de 10 à 12 Go)
+- 16 Go de RAM minimum, 32 Go conseillés (et 32 Go obligatoires avec une carte de 8 Go)
 - 25 Go d'espace disque libre (le modèle pèse de 11 à 19 Go, plus le moteur et Paseo)
 
 Les modèles proposés
 --------------------
 - Swift 1.5 (24 Go ou 16 Go) : le plus précis, conseillé par défaut sur ces cartes.
-- Qwen3.6 35B-A3B (24 Go, ou 10 à 16 Go) : beaucoup plus rapide (un petit jeu en une
-  à deux minutes). Sur les cartes de 10 à 16 Go, une partie du modèle passe tout seul
-  sur le processeur : c'est normal et ça reste rapide. C'est le modèle conseillé
-  pour les cartes de 10 à 12 Go.
+- Qwen3.6 35B-A3B (24 Go, 10 à 16 Go, ou profil 8 Go avec 32 Go de RAM) : beaucoup plus
+  rapide (un petit jeu en une à deux minutes). Sur les cartes de 8 à 16 Go, une partie du
+  modèle passe tout seul sur le processeur : c'est normal et ça reste rapide. Le profil
+  8 Go fixe le contexte à 32K et garde la vision sur le processeur pour préserver la VRAM.
+  C'est le modèle conseillé pour les cartes de 8 à 12 Go.
 - Versions non censurées (Swift 1.5 16 Go, Qwen3.6 35B-A3B 12 et 16 Go) : mêmes
   modèles, modifiés pour répondre aussi aux demandes que les autres refusent. Jamais
   conseillées par défaut : à choisir soi-même dans IA locale. Tu es responsable de

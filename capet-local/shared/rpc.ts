@@ -45,9 +45,11 @@ export interface ModelStatus {
   description: string;
   sizeBytes: number;
   tier: ModelTier;
+  /** True when the PC lacks the system RAM required for this model (e.g. < 32 GB for 8 GB VRAM MoE). */
+  ramTooLow?: boolean;
   installed: boolean;
   download: Progress | null;
-  features: { mtp: boolean; dflash: boolean; vision: boolean };
+  features: { mtp: boolean; dflash: boolean; vision: boolean; forceVisionOnCpu?: boolean };
   /** Smallest VRAM budget (MiB) that holds this model with the current vision/DFlash choice and a 16K context. */
   minBudgetMiB: number;
   /**

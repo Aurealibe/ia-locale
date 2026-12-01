@@ -1,5 +1,6 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 import {
   applyRpc,
@@ -173,6 +174,10 @@ export default function contribute(server: PluginServerContext) {
     const model = findModel(values.modelId);
     if (!model) throw new Error("Aucun modèle choisi");
     if (!modelInstalled(model)) throw new Error(`${model.label} n'est pas téléchargé`);
+    const ramGb = Math.round(totalmem() / 1024 ** 3);
+    if (model.minRamGb && ramGb < model.minRamGb) {
+      throw new Error(`${model.label} demande au moins 32 Go de RAM (${ramGb} Go détectés sur ce PC).`);
+    }
     const card = await gpu();
     if (!card) throw new Error(NO_GPU);
     const { variant, notice } = await engineVariant(card, values.backend);
@@ -504,9 +509,12 @@ export default function contribute(server: PluginServerContext) {
     // Cards report a bit under their advertised size (a "16 GB" RTX 5080 shows 15.9):
     // round to the nearest GB so tiers match what buyers know.
     const vramGb = card ? Math.round(card.vramTotalMiB / 1024) : 0;
+    const ramGb = Math.round(totalmem() / 1024 ** 3);
+    const ramOk = (m: CatalogModel) => !m.minRamGb || ramGb >= m.minRamGb;
+    const recommendedModel = MODELS.find((c) => vramGb >= c.recommendedVramGb && ramOk(c));
     const dflash = values.speculative === "dflash";
     // VRAM maths: a projector on the CPU costs none.
-    const vision = (m: CatalogModel) => values.vision && !values.visionOnCpu && !dflash && !!m.mmproj;
+    const vision = (m: CatalogModel) => values.vision && !values.visionOnCpu && !m.forceVisionOnCpu && !dflash && !!m.mmproj;
 
     const selected = findModel(values.modelId);
     const budgetOptions: Status["budgetOptions"] = [];
@@ -542,9 +550,11 @@ export default function contribute(server: PluginServerContext) {
       node: npx,
       models: MODELS.map((m) => {
         // Catalog order is quality order: recommend only the first model that fits comfortably.
-        const tier: ModelTier =
-          vramGb >= m.recommendedVramGb
-            ? m === MODELS.find((c) => vramGb >= c.recommendedVramGb)
+        const hasRam = ramOk(m);
+        const tier: ModelTier = !hasRam
+          ? "too_big"
+          : vramGb >= m.recommendedVramGb
+            ? m === recommendedModel
               ? "recommended"
               : "compatible"
             : vramGb >= m.minVramGb
@@ -558,9 +568,10 @@ export default function contribute(server: PluginServerContext) {
           description: m.description,
           sizeBytes: m.main.size + (m.mmproj?.size ?? 0),
           tier,
+          ramTooLow: !hasRam,
           installed: modelInstalled(m),
           download: jobProgress(`model:${m.id}`),
-          features: { mtp: m.mtp, dflash: !!m.dflash, vision: !!m.mmproj },
+          features: { mtp: m.mtp, dflash: !!m.dflash, vision: !!m.mmproj, forceVisionOnCpu: !!m.forceVisionOnCpu },
           dflashInstalled: !!m.dflash && existsSync(engine.modelPath(m.dflash.localName)),
           dflashDownload: jobProgress(`dflash:${m.id}`),
           minBudgetMiB: engine.minBudgetMiB(m, vision(m), dflash && !!m.dflash),
@@ -598,6 +609,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(downloadModelRpc, ({ modelId, part }) => {
     const model = findModel(modelId);
     if (!model) return { ok: false, message: "Modèle inconnu" };
+    const ramGb = Math.round(totalmem() / 1024 ** 3);
+    if (model.minRamGb && ramGb < model.minRamGb) {
+      return { ok: false, message: `${model.label} demande au moins 32 Go de RAM (${ramGb} Go détectés sur ce PC).` };
+    }
     const files = part === "dflash" ? (model.dflash ? [model.dflash] : []) : [model.main, ...(model.mmproj ? [model.mmproj] : [])];
     if (files.length === 0) return { ok: false, message: "Rien à télécharger" };
     const wanted = files.map((f) => ({ url: hfUrl(f), dest: engine.modelPath(f.localName), size: f.size, sha256: f.sha256 }));

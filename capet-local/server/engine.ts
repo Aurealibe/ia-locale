@@ -139,7 +139,7 @@ export function makePlan(
     variant,
     speculative,
     vision,
-    visionOnCpu: vision && settings.visionOnCpu,
+    visionOnCpu: vision && (settings.visionOnCpu || !!model.forceVisionOnCpu),
     ctx: settings.contextMode === "manual" ? settings.contextTokens : null,
     budgetMiB: settings.contextMode === "budget" && settings.vramBudgetGb > 0 ? Math.round(settings.vramBudgetGb * 1024) : null,
     revision,
@@ -156,6 +156,10 @@ const FIT_UNACCOUNTED_MIB = 512;
 export const MIN_CTX = 16384;
 /** Context a MoE model keeps by moving experts to the CPU rather than shrinking it. */
 export const MOE_CTX = 65536;
+/** Effective MoE offload context for `model` (32K on the 8 GB profile, 64K otherwise). */
+export function moeCtxOf(model: Pick<CatalogModel, "moeCtx">): number {
+  return model.moeCtx ?? MOE_CTX;
+}
 /** MoE weights that stay on the GPU when experts move to the CPU (attention, shared experts). */
 const MOE_GPU_MIB = 2048;
 
@@ -171,21 +175,21 @@ function gpuOnlyCtx(model: CatalogModel, budgetMiB: number, vision: boolean, dfl
   return Math.max(0, Math.floor((kvMiB * 1024) / model.kvKiBPerToken / 1024) * 1024);
 }
 
-/** True when a MoE model should move experts to the CPU to keep MOE_CTX of context. */
+/** True when a MoE model should move experts to the CPU to keep its target context. */
 export function moeOffload(model: CatalogModel, budgetMiB: number, vision: boolean, dflash: boolean): boolean {
-  return !!model.moe && gpuOnlyCtx(model, budgetMiB, vision, dflash) < MOE_CTX;
+  return !!model.moe && gpuOnlyCtx(model, budgetMiB, vision, dflash) < moeCtxOf(model);
 }
 
 /** Context that fits in a VRAM budget. An estimate: llama.cpp --fit decides at launch. */
 export function estimateCtx(model: CatalogModel, budgetMiB: number, vision: boolean, dflash: boolean): number {
-  return moeOffload(model, budgetMiB, vision, dflash) ? MOE_CTX : gpuOnlyCtx(model, budgetMiB, vision, dflash);
+  return moeOffload(model, budgetMiB, vision, dflash) ? moeCtxOf(model) : gpuOnlyCtx(model, budgetMiB, vision, dflash);
 }
 
 /** Smallest budget that holds the model with the minimum context. */
 export function minBudgetMiB(model: CatalogModel, vision: boolean, dflash: boolean): number {
   if (model.moe) {
     const projector = vision && model.mmproj ? Math.ceil(model.mmproj.size / MIB) : 0;
-    return MOE_GPU_MIB + projector + OVERHEAD_MIB + Math.ceil((MOE_CTX * model.kvKiBPerToken) / 1024);
+    return MOE_GPU_MIB + projector + OVERHEAD_MIB + Math.ceil((moeCtxOf(model) * model.kvKiBPerToken) / 1024);
   }
   return weightsMiB(model, vision, dflash) + OVERHEAD_MIB + Math.ceil((MIN_CTX * model.kvKiBPerToken) / 1024);
 }
@@ -230,7 +234,7 @@ function buildArgs(plan: EnginePlan, marginMiB: number, offload: boolean): strin
   if (model.moe && (offload || plan.ctx !== null)) {
     // MoE: the context is fixed and --fit moves expert weights to the CPU until
     // `marginMiB` stays free. Attention stays on the GPU (12 GB card: 101 -> 133 tok/s with MTP).
-    args.push("-c", String(plan.ctx ?? MOE_CTX), "--fit", "on", "--fit-target", String(marginMiB));
+    args.push("-c", String(plan.ctx ?? moeCtxOf(model)), "--fit", "on", "--fit-target", String(marginMiB));
   } else if (plan.ctx !== null) {
     // -ngl 99 pins every layer on the GPU: a dense model spilled to the CPU runs 5-10x slower.
     args.push("-ngl", "99");
@@ -588,7 +592,8 @@ function load(plan: EnginePlan, mine: number): Promise<void> {
       const marginMiB = budgetMiB !== null && freeBefore !== null ? Math.max(512, freeBefore - budgetMiB + FIT_UNACCOUNTED_MIB - adjustMiB) : 1024;
       const offload = plan.ctx === null && budgetMiB !== null && moeOffload(plan.model, budgetMiB, visionOnGpu(plan), plan.speculative === "dflash");
       if (offload && !status.notice) {
-        status.notice = "Une partie du modèle tourne sur le processeur pour garder 64K de contexte (modèle MoE : la vitesse reste bonne).";
+        const ctxK = Math.round((plan.ctx ?? moeCtxOf(plan.model)) / 1024);
+        status.notice = `Une partie du modèle tourne sur le processeur pour garder ${ctxK}K de contexte (modèle MoE : la vitesse reste bonne).`;
       }
       if (superseded()) throw new Superseded("Chargement remplacé par un autre.");
       const outcome = await launch(plan, marginMiB, freeBefore, offload, pin, calibrate ? key : "", superseded);

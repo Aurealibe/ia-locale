@@ -195,7 +195,8 @@ $os = Get-CimInstance Win32_OperatingSystem
 $ramGb = $os.TotalVisibleMemorySize / 1MB
 $roomGb = $os.FreeVirtualMemory / 1MB
 $needGb = $vramGb + 8
-if ($ramGb -lt 15) { Warn ("{0:N0} Go de RAM : 16 Go minimum conseillés, 32 Go pour les cartes de 10 à 12 Go." -f $ramGb) }
+if ($ramGb -lt 15) { Warn ("{0:N0} Go de RAM : 16 Go minimum conseillés, 32 Go requis sur 8 Go de VRAM (conseillés sur 10 à 12 Go)." -f $ramGb) }
+elseif ($vramGb -lt 9.5 -and $ramGb -lt 28) { Warn ("{0:N0} Go de RAM avec {1:N0} Go de VRAM : 32 Go de RAM minimum sont requis pour le profil 8 Go." -f $ramGb, $vramGb) }
 if ($SkipPagefile) {
   Ok "Fichier d'échange laissé tel quel (option -SkipPagefile)"
 } elseif ($roomGb -ge $needGb) {

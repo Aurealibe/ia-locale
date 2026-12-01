@@ -27,10 +27,10 @@ complémentaires » puis « Exécuter quand même ».
 
 ## Ce qu'il faut
 
-- Une carte **NVIDIA** de 10 Go ou plus (pilote récent), ou un **Mac à puce Apple**
+- Une carte **NVIDIA** de 8 Go ou plus (pilote récent ; **32 Go de RAM requis sur 8 Go de VRAM** pour le profil dédié contexte 32K + vision CPU), ou un **Mac à puce Apple**
   (24 Go de mémoire minimum, 36 Go pour les modèles « 24 Go »).
 - Cartes AMD (Windows et Linux), Intel Arc (Windows seulement) et Mac : prise en charge **expérimentale**.
-- 16 Go de RAM minimum, 32 Go conseillés ; 25 Go d'espace disque libre (le modèle pèse de 11 à 19 Go).
+- 16 Go de RAM minimum (32 Go conseillés sur 10 à 12 Go, **32 Go obligatoires sur 8 Go de VRAM**) ; 25 Go d'espace disque libre (le modèle pèse de 11 à 19 Go).
 - Sur un Linux minimal, l'installateur indique les bibliothèques système à installer
   (libnss3, libasound2, libgomp1 sur Ubuntu).
 
@@ -60,7 +60,7 @@ Détails, modèles proposés et dépannage : [LISEZMOI.txt](LISEZMOI.txt).
 
 ## Oh My Pi optimisé (économie de contexte)
 
-Pour maximiser la mémoire utile et accélérer la première réponse (surtout sur les cartes 10 à 16 Go de VRAM), le plugin lance une version allégée d'**Oh My Pi `19.1.1`**, totalement isolée dans `%LOCALAPPDATA%\CapetLocal\omp` :
+Pour maximiser la mémoire utile et accélérer la première réponse (surtout sur les cartes 8 à 16 Go de VRAM), le plugin lance une version allégée d'**Oh My Pi `19.1.1`**, totalement isolée dans `%LOCALAPPDATA%\CapetLocal\omp` :
 
 | Configuration (Tour 1, mesuré sur Qwen3.8 / Swift 1.5) | Avant (`OMP 18.8` stock) | Après (`OMP 19.1.1` allégé) | Gain |
 | --- | ---: | ---: | ---: |
