@@ -38,9 +38,9 @@ try { $Host.UI.RawUI.WindowTitle = "Installation IA locale" } catch {}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 # Invoke-WebRequest is many times slower while it draws its progress bar.
 $ProgressPreference = "SilentlyContinue"
-$OmpVersion = "18.8.0"
-# OMP 18.8 uses `using` declarations: older Bun fails with "Unexpected identifier".
-$MinBun = [version]"1.3.14"
+$OmpVersion = "19.1.1"
+# OMP 19.1.1 declares engines.bun >= 1.4.4.
+$MinBun = [version]"1.4.4"
 $PluginId = "capet-local"
 $Gateway = "http://127.0.0.1:8190"
 $Steps = 7

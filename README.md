@@ -58,6 +58,22 @@ Détails, modèles proposés et dépannage : [LISEZMOI.txt](LISEZMOI.txt).
 - **Si l'agent tourne en rond** : quand il répète plusieurs fois la même action, le plugin le
   prévient, puis arrête le tour et vous demande comment continuer.
 
+## Oh My Pi optimisé (économie de contexte)
+
+Pour maximiser la mémoire utile et accélérer la première réponse (surtout sur les cartes 10 à 16 Go de VRAM), le plugin lance une version allégée d'**Oh My Pi `19.1.1`**, totalement isolée dans `%LOCALAPPDATA%\CapetLocal\omp` :
+
+| Configuration (Tour 1, mesuré sur Qwen3.8 / Swift 1.5) | Avant (`OMP 18.8` stock) | Après (`OMP 19.1.1` allégé) | Gain |
+| --- | ---: | ---: | ---: |
+| **Base OMP (sans MCP, dossier propre)** | 8 300 tokens | **5 511 tokens** | **-2 789 tokens (-33,6 %)** |
+| **Avec Playwright MCP coché (dossier propre)** | ~9 200 tokens | **~6 450 tokens** | **~-2 750 tokens (-30 %)** |
+
+**Ce qui est réglé automatiquement (`capet-local/index.server.ts` et `capet-local/server/omp.ts`) :**
+
+- **8 outils essentiels conservés** (`--tools read,bash,edit,write,grep,glob,web_search,ask`) + les MCP cochés dans l'interface IA locale (ex. Playwright, Chrome DevTools, Context7).
+- **Outils lourds ou inadaptés au mono-GPU retirés** : `--no-lsp`, `--no-extensions`, `task` / `wait` (sous-agents qui font la queue sur un `llama-server` mono-slot), `eval`, `todo`, `debug`, `astEdit`, navigateur interne `browser`, `find`, télémétrie et `cacheWarming`.
+- **Isolation MCP et découvertes externes** : `mcp.enableProjectConfig: false`, `tools.commandNotices: false` et blocage des providers tiers (`claude`, `codex`, `cursor`, `gemini`, `opencode`, `windsurf`, `cline`, `vscode`, `claude-plugins`, `agent-plugins`, `mcp-json`, `omp-plugins`, `agents`) pour qu'aucun MCP ou skill installé ailleurs sur le PC ne vienne gonfler le contexte en silence.
+- **Indicateur de contexte recalibré** : `OMP_BASE_TOKENS` passé de `8300` à `5500` dans `capet-local/server/catalog.ts`.
+
 ## Mettre à jour, désinstaller
 
 - **Mettre à jour** : télécharge le nouvel installateur et lance-le. Il remplace le plugin sans

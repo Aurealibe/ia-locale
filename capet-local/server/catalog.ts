@@ -468,8 +468,8 @@ export const MCPS: CatalogMcp[] = [
   },
 ];
 
-/** Measured 2026-10-17: OMP 18.8 system prompt + built-in tools, first request on Qwen3.8. */
-export const OMP_BASE_TOKENS = 8300;
+/** Measured 2026-12-01: OMP 19.1.1 lean profile (8 tools, --no-lsp, --no-extensions), first request on Qwen3.8. */
+export const OMP_BASE_TOKENS = 5500;
 /** Paseo's own MCP (agent orchestration tools). */
 export const PASEO_TOOLS_TOKENS = 3000;
 

@@ -17,8 +17,8 @@
 #   bash install.sh --uninstall                   # tout retirer (--keep-models garde les modèles)
 set -uo pipefail
 
-OMP_VERSION="18.8.0"
-MIN_BUN="1.3.14"   # OMP 18.8 uses `using` declarations: older Bun fails to parse it.
+OMP_VERSION="19.1.1"
+MIN_BUN="1.4.4"    # OMP 19.1.1 declares engines.bun >= 1.4.4.
 PLUGIN_ID="capet-local"
 GATEWAY="http://127.0.0.1:8190"
 STEPS=7

@@ -327,7 +327,15 @@ export default function contribute(server: PluginServerContext) {
       extends: "omp",
       label: "IA locale",
       description: "Oh My Pi sur un modèle qui tourne sur ta carte graphique (Capet Local).",
-      command: [...ompInfo.command, "--config", OMP_CONFIG],
+      command: [
+        ...ompInfo.command,
+        "--no-lsp",
+        "--no-extensions",
+        "--tools",
+        "read,bash,edit,write,grep,glob,web_search,ask",
+        "--config",
+        OMP_CONFIG,
+      ],
       env: {
         PI_CODING_AGENT_DIR: paths.omp,
         OMP_SKIP_SETUP: "1",
