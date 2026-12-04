@@ -127,22 +127,75 @@ export function detectLinuxGpu(): GpuInfo | null {
     const total = Number(read(join(device, "mem_info_vram_total")));
     if (!total) return [];
     const used = Number(read(join(device, "mem_info_vram_used"))) || 0;
-    const vendor = VENDORS[Number(read(join(device, "vendor")))] ?? ("other" as const);
+    const vendorId = Number(read(join(device, "vendor")));
+    const deviceId = Number(read(join(device, "device"))) || 0;
+    const vendor = VENDORS[vendorId] ?? ("other" as const);
     const totalMiB = Math.round(total / MIB);
     const usedMiB = Math.min(totalMiB, Math.round(used / MIB));
     const label = vendor === "amd" ? "AMD Radeon" : vendor === "intel" ? "Intel Arc" : "Carte graphique";
     return [{
       vendor,
       index: -1,
-      name: `${label} (${basename(card)})`,
+      name: pciName(vendorId, deviceId) ?? `${label} (${basename(card)})`,
       vramTotalMiB: totalMiB,
       vramUsedMiB: usedMiB,
       vramFreeMiB: totalMiB - usedMiB,
       computeCap: 0,
-      deviceId: Number(read(join(device, "device"))) || 0,
+      deviceId,
     }];
   });
   return biggest(gpus);
+}
+
+const VENDOR_NAMES: Record<number, string> = { 0x1002: "AMD", 0x8086: "Intel" };
+
+/**
+ * The card's marketing name from the PCI database every distribution ships (hwdata or
+ * pciutils): 1002:7550 -> "AMD Radeon RX 9070/9070 XT/9070 GRE". sysfs only gives the ids.
+ */
+function pciName(vendorId: number, deviceId: number): string | null {
+  const hex = (id: number) => id.toString(16).padStart(4, "0");
+  for (const file of ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"]) {
+    let text: string;
+    try {
+      text = readFileSync(file, "latin1");
+    } catch {
+      continue;
+    }
+    const start = text.indexOf(`\n${hex(vendorId)}  `);
+    if (start < 0) return null;
+    for (const line of text.slice(start + 1).split("\n").slice(1)) {
+      if (/^[0-9a-f]{4} /.test(line)) break; // next vendor
+      const match = new RegExp(`^\\t${hex(deviceId)}  (.+)$`).exec(line);
+      if (!match) continue;
+      // "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]": the part in brackets is what buyers know.
+      const name = /\[(.+)\]/.exec(match[1])?.[1] ?? match[1];
+      const brand = VENDOR_NAMES[vendorId];
+      return brand && !name.startsWith(brand) ? `${brand} ${name}` : name;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** The card llama.cpp lists, with its VRAM in MiB. */
+interface ListedDevice {
+  device: string;
+  name: string;
+  mib: number;
+}
+
+/**
+ * Which of the engine's devices is this card. By name first (Windows: DirectX and the
+ * engine agree). Linux names a card from the PCI database and the engine from its driver
+ * ("AMD Radeon RX 9070/9070 XT/9070 GRE" against "AMD Radeon RX 9070 XT (RADV GFX1201)"):
+ * then by VRAM size, which both read from the same driver, when a single device has it.
+ */
+function findCard(found: ListedDevice[], gpu: Pick<GpuInfo, "name" | "vramTotalMiB">, sameName: (a: string, b: string) => boolean): ListedDevice | undefined {
+  const named = found.find((card) => sameName(card.name, gpu.name));
+  if (named) return named;
+  const sized = found.filter((card) => Math.abs(card.mib - gpu.vramTotalMiB) <= 64);
+  return sized.length === 1 ? sized[0] : undefined;
 }
 
 /**
@@ -186,37 +239,44 @@ export async function detectAppleGpu(): Promise<GpuInfo | null> {
   };
 }
 
+/** Lines like "Vulkan0: AMD Radeon RX 9070 XT (RADV GFX1201) (16304 MiB, 16140 MiB free)". */
+function listedDevices(output: string, prefix: "Vulkan" | "ROCm"): ListedDevice[] {
+  const found: ListedDevice[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const match = new RegExp(`^\\s*(${prefix}\\d+):\\s*(.+?)\\s*\\((\\d+) MiB`).exec(line);
+    if (match) found.push({ device: match[1], name: match[2], mib: Number(match[3]) });
+  }
+  return found;
+}
+
 /**
  * llama.cpp's name for a card in its Vulkan engine ("Vulkan1"), to pin it with --device.
- * Vulkan and DirectX name cards the same way, give or take (R)/(TM) marks.
+ * Vulkan and DirectX name cards the same way, give or take (R)/(TM) marks; on Linux the
+ * card is found by its VRAM size (findCard).
  */
-export async function vulkanCard(exe: string, gpuName: string): Promise<{ visible: string | null; device: string | null }> {
+export async function vulkanCard(exe: string, gpu: Pick<GpuInfo, "name" | "vramTotalMiB">): Promise<{ visible: string | null; device: string | null }> {
   const norm = (s: string) => s.toLowerCase().replace(/\((r|tm)\)/g, "").replace(/\s+/g, " ").trim();
+  const sameName = (a: string, b: string) => norm(a) === norm(b);
   const list = async (env?: NodeJS.ProcessEnv) => {
     const { stdout, stderr } = await execCommand(exe, ["--list-devices"], { timeout: 30_000, env });
-    const found: { device: string; name: string }[] = [];
-    for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
-      const match = /^\s*(Vulkan\d+):\s*(.+?)\s*\(\d+ MiB/.exec(line);
-      if (match) found.push({ device: match[1], name: match[2] });
-    }
-    return found;
+    return listedDevices(`${stdout}\n${stderr}`, "Vulkan");
   };
   try {
     const all = await list();
-    const device = all.find((card) => norm(card.name) === norm(gpuName))?.device ?? null;
+    const card = findCard(all, gpu, sameName);
     // Unpinned: llama.cpp then uses every dedicated card.
-    if (!device) return { visible: null, device: null };
-    if (all.length === 1) return { visible: null, device };
+    if (!card) return { visible: null, device: null };
+    if (all.length === 1) return { visible: null, device: card.device };
     // The index counts every Vulkan device of the PC, in the driver's order: try each.
     for (let index = 0; index < 8; index++) {
       try {
         const only = await list({ ...process.env, GGML_VK_VISIBLE_DEVICES: String(index) });
-        if (only.length === 1 && norm(only[0].name) === norm(gpuName)) return { visible: String(index), device };
+        if (only.length === 1 && only[0].name === card.name && only[0].mib === card.mib) return { visible: String(index), device: card.device };
       } catch {
         // Past the last device.
       }
     }
-    return { visible: null, device };
+    return { visible: null, device: card.device };
   } catch {
     return { visible: null, device: null };
   }
@@ -238,32 +298,28 @@ const rocmCards = new Map<string, RocmCard | null>();
  * enough (llama.cpp #23152): the chip is hidden with HIP_VISIBLE_DEVICES, whose index is
  * found by trying. Asked once per engine: the answer only changes with the driver.
  */
-export async function rocmCard(exe: string, gpuName: string): Promise<RocmCard | null> {
+export async function rocmCard(exe: string, gpu: Pick<GpuInfo, "name" | "vramTotalMiB">): Promise<RocmCard | null> {
   if (existsSync(paths.rocmTest)) return { device: "none", visible: null };
-  const key = `${exe}|${gpuName}`;
+  const key = `${exe}|${gpu.name}`;
   const known = rocmCards.get(key);
   if (known !== undefined) return known;
   const norm = (s: string) => s.toLowerCase().replace(/\((r|tm)\)/g, "").replace(/\s+/g, " ").trim();
-  const mine = (name: string) => norm(name) === norm(gpuName) || norm(name).includes(norm(gpuName)) || norm(gpuName).includes(norm(name));
+  const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a).includes(norm(b)) || norm(b).includes(norm(a));
   const list = async (env?: NodeJS.ProcessEnv) => {
     const { stdout, stderr } = await execCommand(exe, ["--list-devices"], { timeout: 60_000, env });
-    const found: { device: string; name: string }[] = [];
-    for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
-      const match = /^\s*(ROCm\d+):\s*(.+?)\s*\(\d+ MiB/.exec(line);
-      if (match) found.push({ device: match[1], name: match[2] });
-    }
-    return found;
+    return listedDevices(`${stdout}\n${stderr}`, "ROCm");
   };
   let card: RocmCard | null = null;
   try {
     const all = await list();
-    if (all.length === 1 && mine(all[0].name)) {
-      card = { device: all[0].device, visible: null };
-    } else if (all.some((found) => mine(found.name))) {
+    const mine = findCard(all, gpu, sameName);
+    if (mine && all.length === 1) {
+      card = { device: mine.device, visible: null };
+    } else if (mine) {
       for (let index = 0; index < 8 && !card; index++) {
         try {
           const only = await list({ ...process.env, HIP_VISIBLE_DEVICES: String(index) });
-          if (only.length === 1 && mine(only[0].name)) card = { device: only[0].device, visible: String(index) };
+          if (only.length === 1 && only[0].name === mine.name && only[0].mib === mine.mib) card = { device: only[0].device, visible: String(index) };
         } catch {
           // Past the last device.
         }
@@ -276,12 +332,13 @@ export async function rocmCard(exe: string, gpuName: string): Promise<RocmCard |
   return card;
 }
 /**
- * Windows: where the driver really put what this process allocated on the cards. An AMD
- * driver accepts an allocation it then keeps in system memory ("shared"), where the card
- * reads it many times slower, and the engine never learns about it (llama.cpp #30888).
+ * Where the driver really put what this process allocated on the cards. An AMD driver
+ * accepts an allocation it then keeps in system memory ("shared"), where the card reads it
+ * many times slower, and the engine never learns about it (llama.cpp #30888).
+ * Windows: the GPU performance counters. Linux: the DRM fdinfo of the process (amdgpu).
  */
 export async function processGpuMemory(pid: number): Promise<{ dedicatedMiB: number; sharedMiB: number } | null> {
-  if (!IS_WINDOWS) return null;
+  if (!IS_WINDOWS) return IS_MAC ? null : linuxGpuMemory(pid);
   const script =
     `$r = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.Name -like 'pid_${pid}_*' }; ` +
     "if ($r) { '{0} {1}' -f (($r | Measure-Object DedicatedUsage -Sum).Sum), (($r | Measure-Object SharedUsage -Sum).Sum) }";
@@ -293,6 +350,43 @@ export async function processGpuMemory(pid: number): Promise<{ dedicatedMiB: num
   } catch {
     return null;
   }
+}
+
+/**
+ * Linux: each DRM client the process opened reports its memory in /proc/<pid>/fdinfo
+ * ("drm-memory-vram: 15250348 KiB", "drm-memory-gtt: 129808 KiB"). GTT is system memory the
+ * card reaches over PCIe: the "shared" memory of Windows. One client can be open through
+ * several descriptors: counted once. Null when the driver publishes nothing (old kernel).
+ */
+function linuxGpuMemory(pid: number): { dedicatedMiB: number; sharedMiB: number } | null {
+  const dir = `/proc/${pid}/fdinfo`;
+  let fds: string[];
+  try {
+    fds = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const clients = new Map<string, { vram: number; gtt: number }>();
+  for (const fd of fds) {
+    let text: string;
+    try {
+      text = readFileSync(join(dir, fd), "utf8");
+    } catch {
+      continue;
+    }
+    if (!text.includes("drm-driver:")) continue;
+    const kib = (key: string) => Number(new RegExp(`^${key}:\\s*(\\d+)\\s*KiB`, "m").exec(text)?.[1] ?? 0);
+    const id = `${/^drm-pdev:\s*(\S+)/m.exec(text)?.[1] ?? ""}|${/^drm-client-id:\s*(\d+)/m.exec(text)?.[1] ?? fd}`;
+    clients.set(id, { vram: kib("drm-memory-vram"), gtt: kib("drm-memory-gtt") });
+  }
+  if (clients.size === 0) return null;
+  let vram = 0;
+  let gtt = 0;
+  for (const client of clients.values()) {
+    vram += client.vram;
+    gtt += client.gtt;
+  }
+  return { dedicatedMiB: Math.round(vram / 1024), sharedMiB: Math.round(gtt / 1024) };
 }
 
 /**

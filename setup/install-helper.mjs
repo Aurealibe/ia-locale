@@ -3,10 +3,12 @@
 //   enable-plugins <paseo-config.json>
 //   wait-gateway <seconds>
 //   model <paseo-cli> <paseo-config.json> <plugin-settings.json>   (engine, model, agent)
+//   model-standalone <settings.json>                               (engine, model; mode --orca)
+//   omp-wrapper <dest>                                             (commande omp de l'IA locale ; mode --orca)
 //   remove-provider <paseo-config.json>                            (uninstall)
 //   migrate-agents <paseo-home>                                    (run while the Paseo service is stopped)
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const GATEWAY = "http://127.0.0.1:8190";
@@ -77,7 +79,12 @@ function enablePlugins(config) {
   ok("Plugins tiers activés dans Paseo");
 }
 
-async function modelStep(cli, config, settingsFile) {
+/**
+ * Engine, model, then the agent. `paseo` is { cli, config } with Paseo, null without it (--orca):
+ * the plugin then runs as a service that rereads its settings file by itself, and the agent is
+ * the `omp` command (omp-wrapper), not an entry in Paseo's config.
+ */
+async function modelStep(paseoSetup, settingsFile) {
   let s = await status();
   if (!s) fail("Le plugin ne répond pas. Relance l'installation.");
   if (!s.runtime.installed) {
@@ -105,8 +112,14 @@ async function modelStep(cli, config, settingsFile) {
   }
   ok(`${model.id === chosen ? "Modèle choisi" : "Modèle conseillé"} : ${model.label} (${gb(model.sizeBytes)} Go)`);
   if (model.id !== chosen) {
-    writeJson(settingsFile, { version: 1, values: { modelId: model.id } });
-    paseo(cli, "plugin", "reload", PLUGIN_ID);
+    // Keep the other settings: only the model is chosen here.
+    let saved = {};
+    try {
+      saved = readJson(settingsFile).values ?? {};
+    } catch {}
+    writeJson(settingsFile, { version: 1, values: { ...saved, modelId: model.id } });
+    if (paseoSetup) paseo(paseoSetup.cli, "plugin", "reload", PLUGIN_ID);
+    else await sleep(5000); // the service polls its settings file every 2 s
     if (!(await waitGateway(120))) fail("Le plugin ne répond plus après le choix du modèle.");
   }
 
@@ -147,8 +160,10 @@ async function modelStep(cli, config, settingsFile) {
   }
   ok(`Modèle chargé : ${Math.round(e.ctx / 1024)}K de contexte, ${e.vision ? "avec la vision" : "sans la vision"}`);
   if (e.notice) warn(e.notice);
+  if (!paseoSetup) return;
 
   // The plugin only gets a Paseo client once the app opens: register the agent here.
+  const { cli, config } = paseoSetup;
   const entry = await api("GET", "provider", undefined, 30_000);
   const json = readJson(config);
   json.agents ??= {};
@@ -203,6 +218,47 @@ function migrateAgents(paseoHome) {
   if (changed > 0) ok(`${changed} agent(s) IA locale mis à jour pour le nouveau sélecteur de modèle`);
 }
 
+/** First line after the shebang of the omp command this installer writes: what it may replace. */
+export const WRAPPER_MARK = "# capet-local:omp-wrapper";
+
+const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+
+/**
+ * The `omp` command of the local AI, for Orca (which starts agents by that name) or a
+ * terminal: the very command and environment the plugin registers in Paseo (GET /capet/provider:
+ * lean tools, isolated config, every cloud key blanked). --no-extensions also hides the
+ * extensions Orca puts in ~/.omp/agent/extensions (agent status, title, prefill): loaded by
+ * path instead, when Orca starts the agent. They add no tool, so no context.
+ */
+async function ompWrapper(dest) {
+  if (existsSync(dest) && !readFileSync(dest, "utf8").includes(WRAPPER_MARK)) {
+    warn(`${dest} existe déjà et ne vient pas de l'IA locale : laissé tel quel. Orca lancera cet omp-là.`);
+    return;
+  }
+  const { entry } = await api("GET", "provider", undefined, 30_000);
+  const lines = [
+    "#!/usr/bin/env bash",
+    WRAPPER_MARK,
+    "# Oh My Pi sur l'IA locale (capet-local), pour Orca ou un terminal. Écrit par install.sh --orca :",
+    "# relancer l'installation le régénère. Même commande que l'agent « IA locale » de Paseo.",
+    ...Object.entries(entry.env).map(([key, value]) => `export ${key}=${shellQuote(value)}`),
+    "EXT=()",
+    'if [ -n "${ORCA_OMP_SOURCE_AGENT_DIR:-}" ]; then',
+    '  for f in "$ORCA_OMP_SOURCE_AGENT_DIR"/extensions/orca-*.ts; do',
+    "    [ -f \"$f\" ] && grep -q '@orca-managed-pi-extension' \"$f\" || continue",
+    '    case " $* " in *" $f "*) continue ;; esac   # déjà passée par Orca',
+    '    EXT+=(-e "$f")',
+    "  done",
+    "fi",
+    `exec ${entry.command.map(shellQuote).join(" ")} "\${EXT[@]}" "$@"`,
+    "",
+  ];
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, lines.join("\n"));
+  chmodSync(dest, 0o755);
+  ok(`Commande omp de l'IA locale : ${dest}`);
+}
+
 const [command, ...args] = process.argv.slice(2);
 switch (command) {
   case "enable-plugins":
@@ -225,7 +281,13 @@ switch (command) {
     break;
   }
   case "model":
-    await modelStep(args[0], args[1], args[2]);
+    await modelStep({ cli: args[0], config: args[1] }, args[2]);
+    break;
+  case "model-standalone":
+    await modelStep(null, args[0]);
+    break;
+  case "omp-wrapper":
+    await ompWrapper(args[0]);
     break;
   default:
     fail(`Commande inconnue : ${command}`);

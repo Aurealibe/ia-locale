@@ -1,0 +1,8 @@
+{
+  "name": "capet-local-standalone",
+  "private": true,
+  "description": "IA locale sans Paseo (Orca ou tout agent Oh My Pi) : la passerelle et le moteur du plugin en service utilisateur.",
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

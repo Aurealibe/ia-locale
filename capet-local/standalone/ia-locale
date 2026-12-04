@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# IA locale sans Paseo : piloter le moteur depuis un terminal (installé par install.sh --orca).
+#   ia-locale status   état du moteur, modèle, contexte, VRAM
+#   ia-locale stop     libère la VRAM (le modèle se recharge tout seul au prochain message)
+#   ia-locale speed    vitesses mesurées depuis le dernier chargement
+#   ia-locale off|on   arrête / relance le service (passerelle comprise)
+#   ia-locale logs     journal du moteur en direct
+G=http://127.0.0.1:8190
+DEFAULT="${XDG_DATA_HOME:-$HOME/.local/share}/CapetLocal"
+D="${CAPET_LOCAL_HOME:-$DEFAULT}"
+[ -z "${CAPET_LOCAL_HOME:-}" ] && [ -f "$DEFAULT/home.txt" ] && D="$(tr -d '\r\n' < "$DEFAULT/home.txt")"
+LOG="$D/logs/llama-server.log"
+case "${1:-status}" in
+  status)
+    S=$(curl -fsS -m 30 "$G/capet/status" 2>/dev/null) || { echo "Service arrêté : VRAM libre. Relancer : ia-locale on"; exit 0; }
+    printf %s "$S" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin); e = d["engine"]; g = d.get("gpu") or {}
+mtp = " | MTP" if e.get("speculative") == "mtp" else ""
+print("moteur :", e["state"], "|", e.get("modelId") or "-", "| contexte", e.get("ctx") or "-", mtp)
+print("carte  :", g.get("name", "?"), "| %.1f / %.1f Go utilisés" % (g.get("vramUsedMiB", 0) / 1024, g.get("vramTotalMiB", 0) / 1024))
+print("engin  :", d["runtime"]["label"])
+for key in ("notice", "error"):
+    if e.get(key): print(key + " :", e[key])'
+    ;;
+  stop)
+    curl -fsS -m 60 -X POST "$G/capet/stop" >/dev/null 2>&1 && echo "Modèle déchargé : VRAM libérée." || echo "Service arrêté : VRAM déjà libre."
+    ;;
+  speed)
+    [ -f "$LOG" ] || { echo "Pas encore de journal du moteur."; exit 0; }
+    python3 -I - "$LOG" <<'PY'
+import re, sys
+t = open(sys.argv[1], errors="replace").read()
+pe = [(float(a), int(b)) for a, b in re.findall(r"prompt eval time =\s*([\d.]+) ms /\s*(\d+) tokens", t)]
+ev = [(float(a), int(b)) for a, b in re.findall(r"\|\s+eval time =\s*([\d.]+) ms /\s*(\d+) tokens", t)]
+if not ev:
+    sys.exit(print("Aucun appel depuis le dernier chargement."))
+print("%d appels | écriture %.1f tok/s | lecture %.0f tok/s" % (
+    len(ev), sum(n for _, n in ev) / sum(m for m, _ in ev) * 1000, sum(n for _, n in pe) / sum(m for m, _ in pe) * 1000))
+PY
+    ;;
+  off) systemctl --user stop capet-local && echo "Service arrêté : les agents omp n'ont plus de modèle." ;;
+  on) systemctl --user start capet-local && echo "Service relancé." ;;
+  logs) tail -f "$LOG" ;;
+  *) sed -n '3,7p' "$0" ;;
+esac

@@ -44,6 +44,15 @@ complémentaires » puis « Exécuter quand même ».
 
 Détails, modèles proposés et dépannage : [LISEZMOI.txt](LISEZMOI.txt).
 
+## Sans Paseo : Orca ou Oh My Pi seul (Linux)
+
+`bash CapetLocal-Setup.sh --orca` installe tout sauf Paseo. Le plugin tourne en service
+utilisateur systemd (`capet-local/standalone/serve.ts`, qui joue le rôle de l'hôte Paseo :
+réglages lus dans `CapetLocal/settings.json`), sur la même passerelle `127.0.0.1:8190`.
+La commande `omp` (`~/.local/bin/omp`) est la commande exacte de l'agent « IA locale » de
+Paseo ; Orca la détecte et ses agents OMP tournent alors sur le modèle local. `ia-locale`
+affiche l'état et la vitesse, et libère la VRAM (`ia-locale stop`).
+
 ## Au quotidien
 
 - **Choisir le modèle** : dans le panneau IA locale en bas à gauche de Paseo, ou dans la page
@@ -101,6 +110,7 @@ Tout ce que l'installateur exécute est ici, en clair :
 | `capet-local/` | Le plugin Paseo : détection de la carte, téléchargement du moteur et des modèles, réglages, passerelle locale |
 | `capet-local/server/catalog.ts` | Liste des modèles, d'où ils sont téléchargés, leur empreinte SHA-256 et la VRAM qu'ils demandent |
 | `capet-local/server/gateway.ts` | Passerelle locale entre l'agent et le moteur |
+| `capet-local/standalone/` | Le plugin sans Paseo (mode `--orca`) : hôte minimal, commande `ia-locale` |
 
 L'installateur ne télécharge que depuis les sources officielles : Paseo (paseo.sh), llama.cpp
 (ggml-org sur GitHub), Bun (bun.sh) puis Oh My Pi (registre npm), Node.js (winget ou nodejs.org)
