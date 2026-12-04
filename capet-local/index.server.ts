@@ -365,8 +365,12 @@ export default function contribute(server: PluginServerContext) {
     await paseo.config.patch({ providers: { [PROVIDER_ID]: await providerEntry() } });
   }
 
-  /** Effort levels as OMP sends them to the Qwen template. */
-  const REASONING_BUDGETS: Record<string, number> = { low: 4096, medium: 12288, high: 16384, xhigh: 32768 };
+  /**
+   * Effort levels as OMP sends them to the Qwen template.
+   * Qwen4 drops "medium" (low / high / xhigh only), so "high" is capped at 8K to compensate
+   * and avoid 16K turn-1 monologues and premature context compaction.
+   */
+  const REASONING_BUDGETS: Record<string, number> = { low: 4096, medium: 12288, high: 8192, xhigh: 32768 };
 
   async function reasoningBudget(effort: string | null): Promise<number | null> {
     const { values } = await readSettings();
@@ -414,8 +418,10 @@ export default function contribute(server: PluginServerContext) {
       const parsed = LocalSettingsSchema.partial().parse(body);
       const overrides = Object.fromEntries(Object.entries(parsed).filter(([key]) => sent.includes(key))) as Partial<LocalSettings>;
       let next = await plan(overrides);
+      lastActivity = Date.now();
       try {
         next = await startOrFallBack(next, () => plan(overrides));
+        lastActivity = Date.now();
       } catch {
         // Status carries the error and log tail.
       }
@@ -713,9 +719,13 @@ export default function contribute(server: PluginServerContext) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
     // Loading takes from seconds to minutes: answer now, the UI polls status.
+    lastActivity = Date.now();
     void engine
       .start(next)
-      .then(() => syncAgentConfig(next))
+      .then(() => {
+        lastActivity = Date.now();
+        return syncAgentConfig(next);
+      })
       .then(() => refreshProvider(paseo))
       .catch(() => {});
     return {

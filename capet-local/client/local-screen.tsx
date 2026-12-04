@@ -393,7 +393,7 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
             label="Limiter la réflexion"
             hint={
               values.reasoningLimit
-                ? "Le modèle réfléchit au plus ≈ 4 K tokens en effort Faible, 12 K en Moyen, 16 K en Élevé, 32 K en Très élevé, puis passe à l'action. Évite d'attendre de longues minutes."
+                ? "Le modèle réfléchit au plus ≈ 4 K tokens en Faible, 8 K en Élevé (Qwen4), 12 K en Moyen (Swift), 32 K en Très élevé, puis passe à l'action. Évite d'attendre de longues minutes."
                 : "Réflexion sans limite : parfois meilleure sur les problèmes très durs, mais peut durer de longues minutes en Très élevé."
             }
             value={values.reasoningLimit}
@@ -433,8 +433,8 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
             Chaque outil coûte du contexte à chaque conversation. N'active que ce dont tu as besoin.
           </Text>
           <Text style={styles.muted}>
-            Les deux navigateurs en même temps, ce n'est pas idéal : un modèle local choisit moins bien entre deux
-            outils qui se ressemblent. Garde-en un seul, le Navigateur (Playwright) pour l'usage courant.
+            Évite de cumuler plusieurs navigateurs en même temps : un modèle local choisit moins bien entre des outils
+            qui se ressemblent. Garde-en un seul, de préférence Playwright Light pour l'usage courant.
           </Text>
           {s.mcp.map((m) => (
             <SettingsSwitch
@@ -444,7 +444,16 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
               error={m.available ? null : "Nécessite Node.js (npx)."}
               value={mcpEnabled(m.id, m.enabledByDefault)}
               disabled={!m.available}
-              onValueChange={(on) => save({ mcp: { ...values.mcp, [m.id]: on } })}
+              onValueChange={(on) => {
+                const nextMcp = { ...values.mcp, [m.id]: on };
+                const browsers = ["playwright-light", "playwright", "chrome-devtools"];
+                if (on && browsers.includes(m.id)) {
+                  for (const other of browsers) {
+                    if (other !== m.id) nextMcp[other] = false;
+                  }
+                }
+                save({ mcp: nextMcp });
+              }}
             />
           ))}
           <SettingsSwitch

@@ -175,13 +175,15 @@ export interface CatalogMcp {
   id: string;
   label: string;
   description: string;
-  /** Approximate prompt cost in an OMP session (OMP mounts MCP tools lazily). */
+  /** Approximate prompt cost in an OMP session. */
   tokens: number;
   enabledByDefault: boolean;
   /** Executable that must be on PATH. */
   requires: "npx" | null;
   command: string;
   args: string[];
+  /** When set, only these MCP tool names are exposed to the agent (saves prompt context). */
+  allowedTools?: string[];
   env?: Record<string, string>;
 }
 
@@ -485,17 +487,42 @@ export const MODELS: CatalogModel[] = [
   },
 ];
 
+const PLAYWRIGHT_LIGHT_TOOLS = [
+  "browser_navigate",
+  "browser_snapshot",
+  "browser_click",
+  "browser_type",
+  "browser_press_key",
+  "browser_take_screenshot",
+  "browser_console_messages",
+  "browser_evaluate",
+  "browser_close",
+];
+
 // Exact versions: `@latest` would run whatever was published last, untested, on every agent start.
 export const MCPS: CatalogMcp[] = [
   {
-    id: "playwright",
-    label: "Navigateur (Playwright)",
-    description: "Permet à l'agent d'ouvrir, tester des pages web et y télécharger des fichiers. Le navigateur conseillé.",
-    tokens: 900,
+    id: "playwright-light",
+    label: "Navigateur léger (Playwright Light)",
+    description:
+      "9 outils essentiels (ouvrir, lire, cliquer, taper, touches, capture, console, JS, fermer). Conseillé en local : 3× moins de contexte que la version complète.",
+    tokens: 2200,
     enabledByDefault: false,
     requires: "npx",
     command: "npx",
-    args: ["-y", "@playwright/mcp@0.0.85"],
+    args: ["-y", "@playwright/mcp@0.0.85", "--allow-unrestricted-file-access"],
+    allowedTools: PLAYWRIGHT_LIGHT_TOOLS,
+  },
+  {
+    id: "playwright",
+    label: "Navigateur complet (Playwright)",
+    description:
+      "Tous les 25 outils Playwright (onglets, réseau, drag & drop, upload, émulation…). Plus gourmand en contexte ; à activer seulement si la version légère ne suffit pas.",
+    tokens: 6500,
+    enabledByDefault: false,
+    requires: "npx",
+    command: "npx",
+    args: ["-y", "@playwright/mcp@0.0.85", "--allow-unrestricted-file-access"],
   },
   {
     id: "chrome-devtools",

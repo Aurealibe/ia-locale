@@ -176,9 +176,26 @@ export function writeOmpConfig(
     ],
   };
 
+  const filterPath = join(paths.omp, "mcp-filter.mjs");
+  if (mcps.some((m) => m.allowedTools && m.allowedTools.length > 0)) {
+    writeFileSync(filterPath, MCP_FILTER_SCRIPT);
+  }
+
   const mcp = {
     mcpServers: Object.fromEntries(
-      mcps.map((m) => [m.id, { command: m.command, args: m.args, ...(m.env ? { env: m.env } : {}) }]),
+      mcps.map((m) => {
+        if (m.allowedTools && m.allowedTools.length > 0) {
+          return [
+            m.id,
+            {
+              command: "node",
+              args: [filterPath, "--allow", m.allowedTools.join(","), "--", m.command, ...m.args],
+              ...(m.env ? { env: m.env } : {}),
+            },
+          ];
+        }
+        return [m.id, { command: m.command, args: m.args, ...(m.env ? { env: m.env } : {}) }];
+      }),
     ),
   };
 
@@ -187,3 +204,67 @@ export function writeOmpConfig(
   writeFileSync(OMP_CONFIG, JSON.stringify(config, null, 2));
   writeFileSync(join(paths.omp, "mcp.json"), JSON.stringify(mcp, null, 2));
 }
+
+/**
+ * Tiny stdio MCP proxy written alongside mcp.json: passes JSON-RPC through untouched except
+ * `tools/list`, which is filtered to `--allow` names. Cuts Playwright MCP from 25 tools (~6.5K
+ * tokens) down to 9 essential tools (~2.2K tokens) with zero external dependencies.
+ */
+const MCP_FILTER_SCRIPT = `import { spawn } from "node:child_process";
+
+const argv = process.argv.slice(2);
+const sep = argv.indexOf("--");
+const allowIdx = argv.indexOf("--allow");
+if (sep < 0 || allowIdx < 0 || allowIdx + 1 >= sep || sep + 1 >= argv.length) {
+  process.stderr.write("Usage: mcp-filter.mjs --allow tool1,tool2 -- <cmd> [args...]\\n");
+  process.exit(2);
+}
+const allow = new Set(argv[allowIdx + 1].split(",").map((s) => s.trim()).filter(Boolean));
+const cmd = argv[sep + 1];
+const cmdArgs = argv.slice(sep + 2);
+
+const child =
+  process.platform === "win32"
+    ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmd, ...cmdArgs], {
+        stdio: ["pipe", "pipe", "inherit"],
+        windowsHide: true,
+      })
+    : spawn(cmd, cmdArgs, { stdio: ["pipe", "pipe", "inherit"] });
+
+process.stdin.pipe(child.stdin);
+process.stdin.on("end", () => {
+  try { child.stdin.end(); } catch {}
+});
+
+let buf = "";
+child.stdout.setEncoding("utf8");
+child.stdout.on("data", (chunk) => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const raw = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const msg = JSON.parse(trimmed);
+      if (msg && msg.result && Array.isArray(msg.result.tools)) {
+        msg.result.tools = msg.result.tools.filter((t) => t && allow.has(t.name));
+        process.stdout.write(JSON.stringify(msg) + "\\n");
+        continue;
+      }
+    } catch {}
+    process.stdout.write(raw + "\\n");
+  }
+});
+
+child.on("exit", (code, signal) => {
+  if (signal) process.kill(process.pid, signal);
+  process.exit(code ?? 0);
+});
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    try { child.kill(sig); } catch {}
+  });
+}
+`;

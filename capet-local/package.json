@@ -1,7 +1,7 @@
 {
   "name": "capet-local",
   "private": true,
-  "version": "0.3.15",
+  "version": "0.3.16",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
