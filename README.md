@@ -44,6 +44,26 @@ complémentaires » puis « Exécuter quand même ».
 
 Détails, modèles proposés et dépannage : [LISEZMOI.txt](LISEZMOI.txt).
 
+### Vitesse mesurée : Linux, AMD Radeon RX 9070 XT 16 Go
+
+Ryzen 7 9800X3D, 32 Go de RAM, Arch Linux, Mesa RADV 26.3. Qwen4 35B-A3B 12 et 16 Go
+(UD-IQ3_XXS), 64K de contexte, cache KV q8_0. Réglage automatique du plugin sur AMD + Linux :
+vision sur le processeur, experts restants en mémoire épinglée, marge de 640 Mo (environ
+5 couches sur 42 sur le processeur, contre 13 avant). Prompt de 16K tokens puis 1 500 tokens
+écrits, 3 essais.
+
+| Moteur | Lecture (tok/s) | Écriture (tok/s) | VRAM / mémoire partagée |
+|---|---:|---:|---|
+| **Vulkan** (automatique) | **2 298** | **90,1** | 15,1 / 1,8 Go (experts épinglés) |
+| Vulkan + MTP | 1 887 | 81,7 | 15,6 / 2,5 Go |
+| Vulkan, réglage précédent (vision sur la carte) | 1 244 | 71,7 | 14,7 / 0,1 Go |
+| ROCm (option, réglage précédent) | 1 716 | 30,1 | 14,9 / 0,1 Go |
+
+En usage réel (agents OMP lancés depuis Orca) : 87 à 92 tok/s en écriture, 1 930 à 2 060 en
+lecture ; même réglage chargé par Paseo : 2 299 en lecture, 92,4 en écriture. Qualité inchangée : mêmes poids et même échantillonnage, perplexité identique
+(2,3237) avec l'ancien et le nouveau réglage. Une capture d'écran se lit en 8 s environ
+(1 024 tokens d'image). Le MTP reste coupé sur AMD, et Vulkan reste le choix automatique.
+
 ## Sans Paseo : Orca ou Oh My Pi seul (Linux)
 
 `bash CapetLocal-Setup.sh --orca` installe tout sauf Paseo. Le plugin tourne en service

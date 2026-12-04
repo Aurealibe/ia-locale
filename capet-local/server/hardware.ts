@@ -331,13 +331,25 @@ export async function rocmCard(exe: string, gpu: Pick<GpuInfo, "name" | "vramTot
   rocmCards.set(key, card);
   return card;
 }
+
+export interface ProcessGpuMemory {
+  dedicatedMiB: number;
+  sharedMiB: number;
+  /**
+   * Linux amdgpu only: what the engine asked to have in VRAM that the driver keeps elsewhere
+   * ("amd-evicted-vram"), the real spill. GTT alone also counts host buffers the engine pins
+   * on purpose (MoE experts left on the CPU with --load-mode none: 1.5-2.3 GB on an RX 9070 XT).
+   */
+  evictedMiB?: number;
+}
+
 /**
  * Where the driver really put what this process allocated on the cards. An AMD driver
  * accepts an allocation it then keeps in system memory ("shared"), where the card reads it
  * many times slower, and the engine never learns about it (llama.cpp #30888).
  * Windows: the GPU performance counters. Linux: the DRM fdinfo of the process (amdgpu).
  */
-export async function processGpuMemory(pid: number): Promise<{ dedicatedMiB: number; sharedMiB: number } | null> {
+export async function processGpuMemory(pid: number): Promise<ProcessGpuMemory | null> {
   if (!IS_WINDOWS) return IS_MAC ? null : linuxGpuMemory(pid);
   const script =
     `$r = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.Name -like 'pid_${pid}_*' }; ` +
@@ -358,7 +370,7 @@ export async function processGpuMemory(pid: number): Promise<{ dedicatedMiB: num
  * card reaches over PCIe: the "shared" memory of Windows. One client can be open through
  * several descriptors: counted once. Null when the driver publishes nothing (old kernel).
  */
-function linuxGpuMemory(pid: number): { dedicatedMiB: number; sharedMiB: number } | null {
+function linuxGpuMemory(pid: number): ProcessGpuMemory | null {
   const dir = `/proc/${pid}/fdinfo`;
   let fds: string[];
   try {
@@ -366,7 +378,7 @@ function linuxGpuMemory(pid: number): { dedicatedMiB: number; sharedMiB: number 
   } catch {
     return null;
   }
-  const clients = new Map<string, { vram: number; gtt: number }>();
+  const clients = new Map<string, { vram: number; gtt: number; evicted: number | null }>();
   for (const fd of fds) {
     let text: string;
     try {
@@ -377,16 +389,22 @@ function linuxGpuMemory(pid: number): { dedicatedMiB: number; sharedMiB: number 
     if (!text.includes("drm-driver:")) continue;
     const kib = (key: string) => Number(new RegExp(`^${key}:\\s*(\\d+)\\s*KiB`, "m").exec(text)?.[1] ?? 0);
     const id = `${/^drm-pdev:\s*(\S+)/m.exec(text)?.[1] ?? ""}|${/^drm-client-id:\s*(\d+)/m.exec(text)?.[1] ?? fd}`;
-    clients.set(id, { vram: kib("drm-memory-vram"), gtt: kib("drm-memory-gtt") });
+    // Older kernels lack the amd-* keys: evictedMiB is then left out.
+    const evicted = /^amd-evicted-vram:/m.test(text) ? kib("amd-evicted-vram") : null;
+    clients.set(id, { vram: kib("drm-memory-vram"), gtt: kib("drm-memory-gtt"), evicted });
   }
   if (clients.size === 0) return null;
   let vram = 0;
   let gtt = 0;
+  let evicted: number | null = 0;
   for (const client of clients.values()) {
     vram += client.vram;
     gtt += client.gtt;
+    evicted = evicted === null || client.evicted === null ? null : evicted + client.evicted;
   }
-  return { dedicatedMiB: Math.round(vram / 1024), sharedMiB: Math.round(gtt / 1024) };
+  const memory: ProcessGpuMemory = { dedicatedMiB: Math.round(vram / 1024), sharedMiB: Math.round(gtt / 1024) };
+  if (evicted !== null) memory.evictedMiB = Math.round(evicted / 1024);
+  return memory;
 }
 
 /**
