@@ -29,10 +29,10 @@ Les modèles proposés
   RAM requis).
 - Swift 1.5 (24 Go ou 16 Go) : modèle dense très précis (affinage de Qwen3.8 27B),
   conseillé sur les Mac 24 à 32 Go.
-- Versions non censurées (Swift 1.5 16 Go, Qwen3.6 35B-A3B 12 et 16 Go) : mêmes
-  modèles, modifiés pour répondre aussi aux demandes que les autres refusent. Jamais
-  conseillées par défaut : à choisir soi-même dans IA locale. Tu es responsable de
-  l'usage que tu en fais.
+- Versions non censurées (Qwen4 35B-A3B 16 et 24 Go, Qwen4 35B-A3B 12 Go avec 32 Go de
+  RAM, Swift 1.5 16 Go) : mêmes modèles, modifiés pour répondre aussi aux demandes que les
+  autres refusent. Jamais conseillées par défaut : à choisir soi-même dans IA locale. Tu es
+  responsable de l'usage que tu en fais.
 Le plugin marque « Recommandé pour ta carte » celui qu'il te conseille.
 
 Installation
@@ -87,7 +87,7 @@ Bon à savoir
 - En mode « Budget VRAM », le budget s'ajuste tout seul quand tu choisis un modèle plus gros.
 - Un seul modèle tourne à la fois sur la carte : deux agents locaux se passent la main,
   l'un attend que l'autre ait fini sa réponse.
-- Les niveaux d'effort existent pour Qwen4 (Low, High, xHigh) et Swift 1.5 (Low, Medium, xHigh), pas pour Qwen3.6.
+- Les niveaux d'effort existent pour Qwen4 (Low, High, xHigh) et Swift 1.5 (Low, Medium, xHigh).
 - L'IA locale n'écoute que ton ordinateur : les pages web ouvertes dans ton navigateur
   ne peuvent ni l'utiliser ni la piloter.
 - Mises à jour : l'écran IA locale affiche la version installée et prévient quand un

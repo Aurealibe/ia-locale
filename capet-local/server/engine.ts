@@ -163,10 +163,16 @@ export function moeCtxOf(model: Pick<CatalogModel, "moeCtx">): number {
 /** MoE weights that stay on the GPU when experts move to the CPU (attention, shared experts). */
 const MOE_GPU_MIB = 2048;
 
+/** True when the model carries a lazy-mapped per-layer n-gram table (separate --ple or embedded). */
+function hasPle(model: Pick<CatalogModel, "ple" | "embeddedPleBytes">): boolean {
+  return !!model.ple || !!model.embeddedPleBytes;
+}
+
 /** VRAM the weights take: model, plus vision projector and DFlash draft when used.
- *  A `ple` table (Engram) is excluded: it stays on SSD/CPU via -ot per_layer_token_embd=CPU. */
+ *  A `ple` table (Engram, separate or embedded) is excluded: llama.cpp keeps it on SSD/CPU. */
 export function weightsMiB(model: CatalogModel, vision: boolean, dflash: boolean): number {
-  const bytes = model.main.size + (vision && model.mmproj ? model.mmproj.size : 0) + (dflash && model.dflash ? model.dflash.size : 0);
+  const mainGpuBytes = Math.max(0, model.main.size - (model.embeddedPleBytes ?? 0));
+  const bytes = mainGpuBytes + (vision && model.mmproj ? model.mmproj.size : 0) + (dflash && model.dflash ? model.dflash.size : 0);
   return Math.ceil(bytes / MIB);
 }
 
@@ -217,9 +223,10 @@ function buildArgs(plan: EnginePlan, marginMiB: number, offload: boolean): strin
     // pushed a 31 GB PC to the edge after one session), and no extra RAM prompt cache:
     // with one slot the prefix is reused from the live context anyway.
     "--load-mode", model.moe && (offload || plan.ctx !== null) ? "mmap" : "none",
-    // Lazy tensors (e.g. Qwen4 per_layer_token_embd Engram) are automatically mmapped on CPU
-    // by llama.cpp b12977 without -ot; passing -ot makes --fit abort its MoE expert offload.
-    ...(model.ple ? ["--ple", modelPath(model.ple.localName), "--lazy-mode", "on"] : []),
+    // Lazy tensors (e.g. Qwen4 per_layer_token_embd Engram, separate --ple or embedded) are
+    // automatically mmapped on CPU by llama.cpp b12977 without -ot; passing -ot aborts --fit.
+    ...(model.ple ? ["--ple", modelPath(model.ple.localName)] : []),
+    ...(hasPle(model) ? ["--lazy-mode", "on"] : []),
     "--ctx-checkpoints", "4",
     "--cache-ram", "0",
     "--no-cache-idle-slots",
@@ -592,8 +599,8 @@ function load(plan: EnginePlan, mine: number): Promise<void> {
     const pin = await pinTo(plan, gpuInfo);
 
     // One automatic retry with less VRAM if the engine dies for lack of memory.
-    // Qwen4 (--ple + MTP draft compute) peaks ~550-650 MiB over --fit's projection (measured at 16/12/10/8 GB Windows + WSL2 Linux).
-    const fitUnaccounted = FIT_UNACCOUNTED_MIB + (plan.model.ple ? 650 : 0);
+    // Qwen4 (Engram + MTP draft compute) peaks ~550-650 MiB over --fit's projection (measured at 16/12/10/8 GB Windows + WSL2 Linux).
+    const fitUnaccounted = FIT_UNACCOUNTED_MIB + (hasPle(plan.model) ? 650 : 0);
     for (;;) {
       const marginMiB = budgetMiB !== null && freeBefore !== null ? Math.max(512, freeBefore - budgetMiB + fitUnaccounted - adjustMiB) : 1024;
       const offload = plan.ctx === null && budgetMiB !== null && moeOffload(plan.model, budgetMiB, visionOnGpu(plan), plan.speculative === "dflash");

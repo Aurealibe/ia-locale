@@ -528,7 +528,8 @@ export default function contribute(server: PluginServerContext) {
     const fitsRecommended = (m: CatalogModel) => {
       if (vramGb < m.recommendedVramGb || !ramOk(m)) return false;
       if (card?.vendor === "apple" && m.moe) {
-        const neededMiB = Math.ceil((m.main.size + (m.mmproj?.size ?? 0)) / (1024 * 1024)) + 2048;
+        const gpuMain = Math.max(0, m.main.size - (m.embeddedPleBytes ?? 0));
+        const neededMiB = Math.ceil((gpuMain + (m.mmproj?.size ?? 0)) / (1024 * 1024)) + 2048;
         return card.vramTotalMiB >= neededMiB;
       }
       return true;

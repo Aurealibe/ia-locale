@@ -131,6 +131,11 @@ export interface CatalogModel {
    * and one file is shared across all quants of the same model family on disk.
    */
   ple?: HfFile;
+  /**
+   * Size (bytes) of a per-layer n-gram table embedded inside `main` (monolithic Qwen4 GGUFs
+   * like AtomicChat's). Stays on CPU/SSD via --lazy-mode on and is excluded from GPU VRAM maths.
+   */
+  embeddedPleBytes?: number;
   mmproj?: HfFile;
   /** DFlash draft model. DFlash and vision cannot run together. */
   dflash?: HfFile & { draftMax: number };
@@ -232,8 +237,6 @@ const QWEN_COMPAT = {
 };
 
 const QWEN_SAMPLING = { temp: 1.0, topP: 0.95, topK: 20, minP: 0.0 };
-/** Qwen3.6 35B-A3B (uncensored): Tetris bench 2026-10-17, temp 0.6 averaged 2.25/10 vs 0.25 at 1.0. */
-const QWEN36_SAMPLING = { temp: 0.6, topP: 0.95, topK: 20, minP: 0.0 };
 
 /** Unsloth's Qwen4-35B-A3B repo, pinned so sizes and SHA-256 hashes stay exact. */
 const QWEN4_REVISION = "85a51187d937d87d799be9a10fa30732ee31432c";
@@ -267,8 +270,8 @@ const QWEN4_IQ3_MAIN: HfFile = {
   localName: "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
 };
 
-/** ByteShape's repo, pinned: a re-upload on `main` would no longer match the sizes and hashes below. */
-const BYTESHAPE_REVISION = "83dc80a65cb948b8e5a9dd9776eda7425180dacc";
+/** AtomicChat's uncensored Qwen4-35B-A3B repo, pinned so sizes and SHA-256 hashes stay exact. */
+const ATOMICCHAT_REVISION = "0217a7f2c076fa8bc21dbbc90216d2dfadf1d35f";
 
 const SWIFT_MMPROJ: HfFile = {
   repo: "ukisai/Swift-1.5-Qwen3.8-27B-GGUF",
@@ -399,6 +402,62 @@ export const MODELS: CatalogModel[] = [
   },
   // --- Uncensored (abliterated) models. Last in the list: never the recommended one. ---
   {
+    id: "qwen4-35b-a3b-uncensored-16-24",
+    label: "Qwen4 35B-A3B non censuré — 16 et 24 Go",
+    technical: "AtomicChat · Qwen4 35B-A3B Uncensored (MoE + Engram) · AD-IQ4_XS",
+    description: "Répond aussi aux demandes que les autres modèles refusent. 32 Go de RAM conseillés (table Engram intégrée au fichier, 0 VRAM).",
+    // Measured 2026-12-04 on RTX 4090 (b12977, MTP depth 2, 64K ctx):
+    // 24 GB: 128 tok/s (71.6% MTP), Tetris first-shot clean (2m33s, 0 JS errors).
+    // 16 GB sim: 80 tok/s (64.3% MTP), 22/42 layers overflowing, peak 14.5 GB VRAM.
+    main: {
+      repo: "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+      file: "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS.gguf",
+      revision: ATOMICCHAT_REVISION,
+      size: 35430220064,
+      sha256: "f477a6dd55d0479f6b3760dca6a130afb79a3b73261fb8d90e7d4470a768b804",
+      localName: "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS.gguf",
+    },
+    embeddedPleBytes: 12800284160,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    recommendedVramGb: 16,
+    minVramGb: 15,
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
+  {
+    id: "qwen4-35b-a3b-uncensored-12",
+    label: "Qwen4 35B-A3B non censuré — 12 Go (32 Go RAM)",
+    technical: "AtomicChat · Qwen4 35B-A3B Uncensored (MoE + Engram) · AD-IQ3_S",
+    description: "Répond aussi aux demandes que les autres modèles refusent. Hybride VRAM + RAM (64K de contexte, 32 Go de RAM requis).",
+    // Measured 2026-12-04 on RTX 4090 (b12977, 12 GB sim, MTP depth 2, 64K ctx):
+    // 54-66 tok/s (57.2% MTP), 29/42 layers overflowing, Tetris first-shot clean (0 JS errors).
+    main: {
+      repo: "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+      file: "Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf",
+      revision: ATOMICCHAT_REVISION,
+      size: 31088349472,
+      sha256: "40661857467d105a9da9d1b5f11723c8e2af15bf69ea593d5868819a6fc1650e",
+      localName: "Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf",
+    },
+    embeddedPleBytes: 11520258240,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    recommendedVramGb: 12,
+    minVramGb: 11,
+    minRamGb: 28,
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
+  {
     id: "swift15-27b-uncensored-16",
     label: "Swift 1.5 non censuré — 16 Go",
     technical: "ajgazin · Swift 1.5 abliterated (Qwen3.8 27B) · RCO IQ3_XXS",
@@ -423,38 +482,6 @@ export const MODELS: CatalogModel[] = [
     sampling: QWEN_SAMPLING,
     ompCompat: QWEN_COMPAT,
     reasoningEfforts: ["low", "medium", "xhigh"],
-  },
-  {
-    id: "qwen36-35b-a3b-uncensored",
-    label: "Qwen3.6 35B-A3B non censuré — 12 et 16 Go",
-    technical: "Bahushruth · Qwen3.6 35B-A3B abliterated v4 (MoE) · IQ3_M",
-    description: "Répond aussi aux demandes que les autres modèles refusent.",
-    main: {
-      repo: "Bahushruth/Qwen3.6-35B-A3B-abliterated-v4-GGUF",
-      file: "Qwen3.6-35B-A3B-abliterated-v4-IQ3_M.gguf",
-      revision: "b8a9ab20c8bde880621a7bab65073c0078ef33f7",
-      size: 15440519328,
-      sha256: "70ab5f42ff0952deda29fc80f337bf4b3ffb3e0b906c0a1f718d84c9817595da",
-      localName: "Qwen3.6-35B-A3B-abliterated-v4-IQ3_M.gguf",
-    },
-    // The repo ships no projector; the base model's (ByteShape) reads images for it.
-    mmproj: {
-      repo: "byteshape/Qwen3.6-35B-A3B-MTP-GGUF",
-      file: "mmproj-bf16.gguf",
-      revision: BYTESHAPE_REVISION,
-      size: 902822240,
-      sha256: "1c625f05cd52e90abc76a5f756226c3a5fe279593379c22f6c6846c970a0cd18",
-      localName: "Qwen3.6-35B-A3B-ByteShape-mmproj-bf16.gguf",
-    },
-    // Only the 69 GB BF16 file of this repo keeps the MTP head.
-    mtp: false,
-    moe: true,
-    recommendedVramGb: 12,
-    minVramGb: 11,
-    kvKiBPerToken: 20,
-    sampling: QWEN36_SAMPLING,
-    ompCompat: { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens" },
-    reasoningEfforts: null,
   },
 ];
 
