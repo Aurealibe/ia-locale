@@ -353,12 +353,17 @@ type Message = { role?: string; content?: unknown };
 function fitReasoningEffort(json: Record<string, unknown>, allowed: string[] | null): void {
   if (!allowed || allowed.length === 0) return;
   const order = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const preferred = allowed.includes("medium") ? "medium" : allowed.includes("high") ? "high" : allowed[0];
   const nearest = (effort: string): string => {
     if (allowed.includes(effort)) return effort;
     const rank = order.indexOf(effort);
-    // Unknown word ("auto"…): the middle level.
-    if (rank < 0) return allowed.includes("medium") ? "medium" : allowed[0];
-    return [...allowed].sort((a, b) => Math.abs(order.indexOf(a) - rank) - Math.abs(order.indexOf(b) - rank))[0];
+    // Unknown word ("auto"…): the model's default level.
+    if (rank < 0) return preferred;
+    return [...allowed].sort(
+      (a, b) =>
+        Math.abs(order.indexOf(a) - rank) - Math.abs(order.indexOf(b) - rank) ||
+        Number(b === preferred) - Number(a === preferred),
+    )[0];
   };
   const kwargs = json.chat_template_kwargs as { reasoning_effort?: unknown } | undefined;
   if (kwargs && typeof kwargs.reasoning_effort === "string") kwargs.reasoning_effort = nearest(kwargs.reasoning_effort);

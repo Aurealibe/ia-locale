@@ -35,19 +35,17 @@ export function isRocm(variant: RuntimeVariant): boolean {
  *   given wrong answers at full speed on them (llamacpp-rocm #123).
  * Every launch checks that ROCm sees the card and loads onto it; Vulkan takes over otherwise.
  *
- * b1380 = llama.cpp build 12515 with a ROCm 10.3 nightly, which carries the fix for pinned
- * host memory with an integrated chip next to the card (TheRock #9339). Its publisher runs
- * inference on gfx1151 hardware only: these three archives are checked statically. Open on
- * RX 9070 XT: prompts read 2.5x slower since b1357 with IQ3_XXS and a q8_0 cache (#155).
+ * b1397 = llama.cpp commit 59b71652 (2026-12-04, includes Qwen4 PR #33626) with ROCm 10.3
+ * nightly (carries TheRock #9339 pinned host memory fix). Static checksums from checksums.txt.
  */
 export const ROCM = {
-  tag: "b1380",
+  tag: "b1397",
   repo: "lemonade-sdk/llamacpp-rocm",
   /** Windows archives of that release: size (MB) and SHA-256, from its checksums.txt. */
   families: {
-    gfx103X: { sizeMb: 550, sha256: "c52da701f8af8c0c4f5847d9f8d5470a096195a7f410d774eec244c3fbdfe5e2" },
-    gfx110X: { sizeMb: 540, sha256: "4667ac23ebef5108518b93845b45dbd21eb175e829d0c577db046b5ecdb74443" },
-    gfx120X: { sizeMb: 700, sha256: "72909a8824c26656a23263a24d5408076fec5aed08ada75aa1317b0393e1afec" },
+    gfx103X: { sizeMb: 512, sha256: "96bc9c174b60ab42bfad78dc7458f6d965b3998e51f9117cf582647f2cb766d3" },
+    gfx110X: { sizeMb: 523, sha256: "d48452d495541a7f7aef339fb7eba8addd3ce71ab8497761f0d173c89d282939" },
+    gfx120X: { sizeMb: 669, sha256: "d20a025f7d2f0051fe266d50428aa5419cdb6b9564eda8aea540e82fdddcb271" },
   } satisfies Record<RocmFamily, { sizeMb: number; sha256: string }>,
   /** Families where ROCm is the automatic choice. The others get it on request. */
   byDefault: ["gfx120X"] as RocmFamily[],
@@ -126,10 +124,19 @@ export interface CatalogModel {
   technical: string;
   description: string;
   main: HfFile;
+  /**
+   * Optional per-layer n-gram embedding table (Engram, e.g. Qwen4-35B-A3B).
+   * Passed via --ple with --lazy-mode on: llama.cpp b12977 keeps lazy tensors mmapped on
+   * CPU/SSD automatically (0 VRAM, no -ot needed so --fit can still offload MoE experts),
+   * and one file is shared across all quants of the same model family on disk.
+   */
+  ple?: HfFile;
   mmproj?: HfFile;
   /** DFlash draft model. DFlash and vision cannot run together. */
   dflash?: HfFile & { draftMax: number };
   mtp: boolean;
+  /** Speculative MTP draft depth (--spec-draft-n-max). Defaults to 3; Qwen4 runs fastest at 2. */
+  mtpDraftMax?: number;
   /** VRAM (GB) for the full model + vision + a comfortable context. */
   recommendedVramGb: number;
   /** Below this the model does not fit on the GPU at all. */
@@ -175,12 +182,10 @@ export interface CatalogMcp {
 
 export const RUNTIME = {
   /**
-   * llama.cpp of 2026-11-18 (after v1.0.0). Previous: b11669 (2026-10-15). Taken for its Vulkan
-   * work on AMD (RDNA3/RDNA4 kernels, host-memory fixes, a Windows driver workaround). On an
-   * RTX 4090 both builds measure the same. Vulkan with MTP: ~79 tok/s on code (56 without), ~50
-   * on short prose (56 without). CUDA with MTP: ~83 on prose, ~98 in an agent run.
+   * llama.cpp b12977 (v1.1.1, 2026-12-04). Previous: b12503 (2026-11-18). Adds Qwen4-35B-A3B
+   * support (PR #33626), --ple engram table loading (#31185), and --lazy-mode for SSD mmap.
    */
-  tag: "b12503",
+  tag: "b12977",
   repo: "ggml-org/llama.cpp",
   /**
    * CUDA on NVIDIA (Blackwell, compute 12.x, needs the CUDA 13 build), Vulkan on AMD and
@@ -230,6 +235,28 @@ const QWEN_SAMPLING = { temp: 1.0, topP: 0.95, topK: 20, minP: 0.0 };
 /** Qwen3.6 35B-A3B: Tetris bench 2026-10-17, temp 0.6 averaged 2.25/10 vs 0.25 at 1.0. */
 const QWEN36_SAMPLING = { temp: 0.6, topP: 0.95, topK: 20, minP: 0.0 };
 
+/** Unsloth's Qwen4-35B-A3B repo, pinned so sizes and SHA-256 hashes stay exact. */
+const QWEN4_REVISION = "85a51187d937d87d799be9a10fa30732ee31432c";
+
+/** Shared IQ4_NL per-layer n-gram table (Engram) for all Qwen4 quants up to UD-Q4_K_XL. Stays on SSD. */
+const QWEN4_ENGRAM: HfFile = {
+  repo: "unsloth/Qwen4-35B-A3B-GGUF",
+  file: "engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file",
+  revision: QWEN4_REVISION,
+  size: 11520258240,
+  sha256: "da740466adc6ca45106b7bb1612a6f47be3c0079364be382c299aa001287ba2b",
+  localName: "Qwen4-35B-A3B-engram-IQ4_NL.gguf_file",
+};
+
+const QWEN4_MMPROJ: HfFile = {
+  repo: "unsloth/Qwen4-35B-A3B-GGUF",
+  file: "mmproj-BF16.gguf",
+  revision: QWEN4_REVISION,
+  size: 902822144,
+  sha256: "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+  localName: "Qwen4-35B-A3B-mmproj-BF16.gguf",
+};
+
 /** ByteShape's repo, pinned: a re-upload on `main` would no longer match the sizes and hashes below. */
 const BYTESHAPE_REVISION = "83dc80a65cb948b8e5a9dd9776eda7425180dacc";
 
@@ -243,6 +270,84 @@ const SWIFT_MMPROJ: HfFile = {
 };
 
 export const MODELS: CatalogModel[] = [
+  {
+    id: "qwen4-35b-a3b-24",
+    label: "Qwen4 35B-A3B — 24 Go",
+    technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ4_XS",
+    description: "Modèle de code et vision (35B, 3B actifs, MTP). La table Engram (10,7 Go) reste sur le SSD sans prendre de VRAM.",
+    main: {
+      repo: "unsloth/Qwen4-35B-A3B-GGUF",
+      file: "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+      revision: QWEN4_REVISION,
+      size: 20516282464,
+      sha256: "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c",
+      localName: "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+    },
+    ple: QWEN4_ENGRAM,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    recommendedVramGb: 23,
+    minVramGb: 18,
+    // Measured 2026-12-04 on RTX 4090 (llama.cpp b12977, 64K ctx, q8_0 + MTP):
+    // 680 MiB KV + 170 MiB indexer + 68 MiB MTP KV + 17 MiB MTP indexer = 935 MiB (14.6 KiB/tok).
+    // Speed: 185-190 tok/s full GPU, 162-176 tok/s with 2-layer fit offload, 92-104 tok/s at 16 GB budget.
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
+  {
+    id: "qwen4-35b-a3b-16",
+    label: "Qwen4 35B-A3B — 16 Go",
+    technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ3_XXS",
+    description: "Hybride VRAM + RAM (64K de contexte) : quelques experts passent en RAM si besoin, la table Engram (10,7 Go) reste sur le SSD.",
+    main: {
+      repo: "unsloth/Qwen4-35B-A3B-GGUF",
+      file: "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+      revision: QWEN4_REVISION,
+      size: 17214963808,
+      sha256: "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb",
+      localName: "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    },
+    ple: QWEN4_ENGRAM,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    recommendedVramGb: 16,
+    minVramGb: 14,
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
+  {
+    id: "qwen4-35b-a3b-12",
+    label: "Qwen4 35B-A3B — 12 Go",
+    technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ2_S",
+    description: "Hybride VRAM + RAM (64K de contexte) : une partie des experts tourne en RAM, la table Engram (10,7 Go) reste sur le SSD.",
+    main: {
+      repo: "unsloth/Qwen4-35B-A3B-GGUF",
+      file: "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
+      revision: QWEN4_REVISION,
+      size: 14020075616,
+      sha256: "532ceb5d5b32f90d3a75abc52d574440c1eef7bc4b8c32449e26bd33865157fc",
+      localName: "Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
+    },
+    ple: QWEN4_ENGRAM,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    recommendedVramGb: 12,
+    minVramGb: 11,
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
   {
     id: "swift15-27b-iq4",
     label: "Swift 1.5 — 24 Go",

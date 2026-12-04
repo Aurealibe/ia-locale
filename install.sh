@@ -113,7 +113,7 @@ if [ "$UNINSTALL" = 1 ]; then
   echo "  Dossier des données : $DATA_DIR"
   if [ "$UNATTENDED" = 0 ] && [ -t 0 ]; then
     if [ "$KEEP_MODELS" = 0 ]; then
-      printf '  Supprimer aussi les modèles téléchargés (10 à 19 Go chacun) ? [O/n] '; read -r A
+      printf '  Supprimer aussi les modèles téléchargés (10 à 33 Go chacun) ? [O/n] '; read -r A
       case "$A" in n|N) KEEP_MODELS=1 ;; esac
     fi
     printf "  Désinstaller l'IA locale maintenant ? [O/n] "; read -r A
@@ -281,7 +281,7 @@ fi
 [ "$VRAM_GB" -lt 8 ] && warn "Moins de 8 Go utilisables : aucun modèle n'est conseillé pour cette machine."
 
 # The llama.cpp engine for Linux needs the GNU OpenMP runtime. Checked here, before the
-# engine and 10 to 19 GB of model are downloaded: without it the engine exits with code 127.
+# engine and 10 to 33 GB of model are downloaded: without it the engine exits with code 127.
 if [ "$MAC" = 0 ]; then
   LDCACHE="$( { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null)"
   if [ -n "$LDCACHE" ] && ! printf '%s\n' "$LDCACHE" | grep -q 'libgomp\.so\.1'; then
@@ -310,7 +310,7 @@ DATA_DIR="$(cd "$DATA_DIR" && pwd)"
 if [ "$DATA_DIR" != "$DEFAULT_HOME" ]; then printf '%s' "$DATA_DIR" > "$POINTER"; else rm -f "$POINTER"; fi
 FREE_GB=$(( $(df -Pk "$DATA_DIR" | awk 'NR==2 {print $4}') / 1048576 ))
 ok "Moteur et modèles dans $DATA_DIR ($FREE_GB Go libres)"
-[ "$FREE_GB" -lt 25 ] && warn "Moins de 25 Go libres sur ce disque : un modèle pèse de 11 à 19 Go."
+[ "$FREE_GB" -lt 38 ] && warn "Moins de 38 Go libres sur ce disque : un modèle pèse de 11 à 33 Go (avec table Engram sur SSD)."
 
 # --- 4. Bun + Oh My Pi ------------------------------------------------------
 step 4 "Agent Oh My Pi"

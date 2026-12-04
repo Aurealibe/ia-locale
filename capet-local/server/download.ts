@@ -87,17 +87,32 @@ function checkDiskSpace(files: DownloadFile[]): void {
 export function startJob(key: string, label: string, files: DownloadFile[], after?: () => Promise<void>): Promise<void> {
   const existing = jobs.get(key);
   if (existing?.progress.state === "running") return existing.promise;
-  // Catalog entries can share files (Qwen3.6 10 Go and 12-16 Go): two jobs must not
-  // write the same .part, so follow the one already downloading it.
+  // Catalog entries can share files: if another job is already fetching the exact same
+  // primary file (e.g. Qwen3.6 10 Go and 12-16 Go), follow it. If two different models only
+  // share a secondary file (Engram, vision projector), refuse until that file finishes so
+  // neither overwrites the other's .part or silently skips its own weights.
+  const todo = files.filter((f) => !existsSync(f.dest));
   const sharing = [...jobs.values()].find(
-    (job) => job.progress.state === "running" && files.some((f) => job.dests.includes(f.dest)),
+    (job) => job.progress.state === "running" && todo.some((f) => job.dests.includes(f.dest)),
   );
   if (sharing) {
-    jobs.set(key, sharing);
-    return sharing.promise;
+    const samePrimary = !!todo[0] && sharing.dests[0] === todo[0].dest;
+    if (samePrimary) {
+      jobs.set(key, sharing);
+      return sharing.promise;
+    }
+    const progress: Progress = {
+      label,
+      done: 0,
+      total: 0,
+      state: "error",
+      error: "Un autre modèle de la même famille est déjà en cours de téléchargement : attends qu'il se termine.",
+    };
+    const promise = Promise.resolve();
+    jobs.set(key, { progress, abort: new AbortController(), promise, dests: [] });
+    return promise;
   }
 
-  const todo = files.filter((f) => !existsSync(f.dest));
   const total = todo.reduce((sum, f) => sum + (f.size ?? 0), 0);
   const progress: Progress = { label, done: 0, total, state: "running" };
   const abort = new AbortController();

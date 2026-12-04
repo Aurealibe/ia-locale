@@ -163,7 +163,8 @@ export function moeCtxOf(model: Pick<CatalogModel, "moeCtx">): number {
 /** MoE weights that stay on the GPU when experts move to the CPU (attention, shared experts). */
 const MOE_GPU_MIB = 2048;
 
-/** VRAM the weights take: model, plus vision projector and DFlash draft when used. */
+/** VRAM the weights take: model, plus vision projector and DFlash draft when used.
+ *  A `ple` table (Engram) is excluded: it stays on SSD/CPU via -ot per_layer_token_embd=CPU. */
 export function weightsMiB(model: CatalogModel, vision: boolean, dflash: boolean): number {
   const bytes = model.main.size + (vision && model.mmproj ? model.mmproj.size : 0) + (dflash && model.dflash ? model.dflash.size : 0);
   return Math.ceil(bytes / MIB);
@@ -216,6 +217,9 @@ function buildArgs(plan: EnginePlan, marginMiB: number, offload: boolean): strin
     // pushed a 31 GB PC to the edge after one session), and no extra RAM prompt cache:
     // with one slot the prefix is reused from the live context anyway.
     "--load-mode", model.moe && (offload || plan.ctx !== null) ? "mmap" : "none",
+    // Lazy tensors (e.g. Qwen4 per_layer_token_embd Engram) are automatically mmapped on CPU
+    // by llama.cpp b12977 without -ot; passing -ot makes --fit abort its MoE expert offload.
+    ...(model.ple ? ["--ple", modelPath(model.ple.localName), "--lazy-mode", "on"] : []),
     "--ctx-checkpoints", "4",
     "--cache-ram", "0",
     "--no-cache-idle-slots",
@@ -253,7 +257,7 @@ function buildArgs(plan: EnginePlan, marginMiB: number, offload: boolean): strin
   }
 
   if (plan.speculative === "mtp") {
-    args.push("--spec-type", "draft-mtp", "--spec-draft-n-max", "3", "-ctkd", kv, "-ctvd", kv);
+    args.push("--spec-type", "draft-mtp", "--spec-draft-n-max", String(model.mtpDraftMax ?? 3), "-ctkd", kv, "-ctvd", kv);
   } else if (plan.speculative === "dflash" && model.dflash) {
     args.push(
       "--spec-type", "draft-dflash",

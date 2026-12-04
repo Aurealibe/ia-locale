@@ -141,20 +141,30 @@ export default function contribute(server: PluginServerContext) {
   }
 
   function modelInstalled(model: CatalogModel): boolean {
-    return existsSync(engine.modelPath(model.main.localName)) && (!model.mmproj || existsSync(engine.modelPath(model.mmproj.localName)));
+    return (
+      existsSync(engine.modelPath(model.main.localName)) &&
+      (!model.ple || existsSync(engine.modelPath(model.ple.localName))) &&
+      (!model.mmproj || existsSync(engine.modelPath(model.mmproj.localName)))
+    );
   }
 
   /**
    * Files that go when `model` is deleted: its weights (two catalog entries can be the same
-   * file with other settings: both go), its DFlash draft, and its vision projector unless
-   * another downloaded model reads images with it.
+   * file with other settings: both go), its DFlash draft, and its vision projector / Engram
+   * table unless another downloaded model still uses them.
    */
   function filesToDelete(model: CatalogModel): string[] {
     const names = [model.main.localName, ...(model.dflash ? [model.dflash.localName] : [])];
+    const otherActive = (other: CatalogModel) =>
+      other.main.localName !== model.main.localName &&
+      (existsSync(engine.modelPath(other.main.localName)) ||
+        existsSync(`${engine.modelPath(other.main.localName)}.part`) ||
+        isRunning(`model:${other.id}`));
+    const engram = model.ple?.localName;
+    const engramStillNeeded = !!engram && MODELS.some((other) => other.ple?.localName === engram && otherActive(other));
+    if (engram && !engramStillNeeded) names.push(engram);
     const projector = model.mmproj?.localName;
-    const stillNeeded =
-      !!projector &&
-      MODELS.some((other) => other.main.localName !== model.main.localName && other.mmproj?.localName === projector && existsSync(engine.modelPath(other.main.localName)));
+    const stillNeeded = !!projector && MODELS.some((other) => other.mmproj?.localName === projector && otherActive(other));
     if (projector && !stillNeeded) names.push(projector);
     return names.flatMap((name) => [engine.modelPath(name), `${engine.modelPath(name)}.part`]).filter((file) => existsSync(file));
   }
@@ -356,12 +366,14 @@ export default function contribute(server: PluginServerContext) {
   }
 
   /** Effort levels as OMP sends them to the Qwen template. */
-  const REASONING_BUDGETS: Record<string, number> = { low: 4096, medium: 12288, high: 32768, xhigh: 32768 };
+  const REASONING_BUDGETS: Record<string, number> = { low: 4096, medium: 12288, high: 16384, xhigh: 32768 };
 
   async function reasoningBudget(effort: string | null): Promise<number | null> {
     const { values } = await readSettings();
     if (!values.reasoningLimit) return null;
-    return REASONING_BUDGETS[effort ?? "medium"] ?? REASONING_BUDGETS.medium;
+    const allowed = engine.currentPlan()?.model.reasoningEfforts;
+    const fallback = allowed && !allowed.includes("medium") && allowed.includes("high") ? "high" : "medium";
+    return REASONING_BUDGETS[effort ?? fallback] ?? REASONING_BUDGETS[fallback];
   }
 
   /**
@@ -378,7 +390,7 @@ export default function contribute(server: PluginServerContext) {
       const { modelId, part = "model" } = body as { modelId?: string; part?: "model" | "dflash" };
       const model = findModel(modelId ?? null);
       if (!model) throw new Error(`Modèle inconnu : ${modelId}`);
-      const files = part === "dflash" ? (model.dflash ? [model.dflash] : []) : [model.main, ...(model.mmproj ? [model.mmproj] : [])];
+      const files = part === "dflash" ? (model.dflash ? [model.dflash] : []) : [model.main, ...(model.ple ? [model.ple] : []), ...(model.mmproj ? [model.mmproj] : [])];
       void startJob(
         `${part}:${model.id}`,
         model.label,
@@ -511,7 +523,17 @@ export default function contribute(server: PluginServerContext) {
     const vramGb = card ? Math.round(card.vramTotalMiB / 1024) : 0;
     const ramGb = Math.round(totalmem() / 1024 ** 3);
     const ramOk = (m: CatalogModel) => !m.minRamGb || ramGb >= m.minRamGb;
-    const recommendedModel = MODELS.find((c) => vramGb >= c.recommendedVramGb && ramOk(c));
+    // Apple Silicon uses unified memory: moving MoE experts "to the CPU" frees nothing,
+    // so only recommend a model whose weights + projector + ~2 GiB headroom fit in Metal VRAM.
+    const fitsRecommended = (m: CatalogModel) => {
+      if (vramGb < m.recommendedVramGb || !ramOk(m)) return false;
+      if (card?.vendor === "apple" && m.moe) {
+        const neededMiB = Math.ceil((m.main.size + (m.mmproj?.size ?? 0)) / (1024 * 1024)) + 2048;
+        return card.vramTotalMiB >= neededMiB;
+      }
+      return true;
+    };
+    const recommendedModel = MODELS.find(fitsRecommended);
     const dflash = values.speculative === "dflash";
     // VRAM maths: a projector on the CPU costs none.
     const vision = (m: CatalogModel) => values.vision && !values.visionOnCpu && !m.forceVisionOnCpu && !dflash && !!m.mmproj;
@@ -566,7 +588,7 @@ export default function contribute(server: PluginServerContext) {
           technical: m.technical,
           repo: m.main.repo,
           description: m.description,
-          sizeBytes: m.main.size + (m.mmproj?.size ?? 0),
+          sizeBytes: m.main.size + (m.ple?.size ?? 0) + (m.mmproj?.size ?? 0),
           tier,
           ramTooLow: !hasRam,
           installed: modelInstalled(m),
@@ -613,7 +635,7 @@ export default function contribute(server: PluginServerContext) {
     if (model.minRamGb && ramGb < model.minRamGb) {
       return { ok: false, message: `${model.label} demande au moins 32 Go de RAM (${ramGb} Go détectés sur ce PC).` };
     }
-    const files = part === "dflash" ? (model.dflash ? [model.dflash] : []) : [model.main, ...(model.mmproj ? [model.mmproj] : [])];
+    const files = part === "dflash" ? (model.dflash ? [model.dflash] : []) : [model.main, ...(model.ple ? [model.ple] : []), ...(model.mmproj ? [model.mmproj] : [])];
     if (files.length === 0) return { ok: false, message: "Rien à télécharger" };
     const wanted = files.map((f) => ({ url: hfUrl(f), dest: engine.modelPath(f.localName), size: f.size, sha256: f.sha256 }));
     // Said now, in plain words, rather than a download that « starts » and fails at once.

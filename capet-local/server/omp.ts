@@ -73,8 +73,13 @@ export interface OmpModel {
 }
 
 function modelEntry({ model, ctx, temperature }: OmpModel, id: string = LOCAL_MODEL_ID) {
+  const defaultLevel = model.reasoningEfforts?.includes("medium")
+    ? "medium"
+    : model.reasoningEfforts?.includes("high")
+      ? "high"
+      : model.reasoningEfforts?.[0];
   const thinking = model.reasoningEfforts
-    ? { mode: "effort", efforts: model.reasoningEfforts, defaultLevel: "medium" }
+    ? { mode: "effort", efforts: model.reasoningEfforts, defaultLevel }
     : undefined;
   return {
     id,

@@ -244,7 +244,7 @@ if (-not $DataDir) {
     $DataDir = (Get-Content -Raw $pointer).Trim([char]0xFEFF, " ", "`r", "`n")
   } elseif ((Test-Path (Join-Path $defaultHome "models")) -or (Test-Path (Join-Path $defaultHome "runtime"))) {
     # Already installed here: stay, even when C: has since filled up. Moving to another
-    # drive would download the engine and 10-19 GB of models again.
+    # drive would download the engine and 10-33 GB of models again.
     $DataDir = $defaultHome
   } else {
     $c = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
@@ -321,7 +321,7 @@ $source = Join-Path $PSScriptRoot $PluginId
 if (-not (Test-Path (Join-Path $source "paseo-plugin.json"))) { Fail "Dossier du plugin introuvable : $source" }
 $drive = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$([IO.Path]::GetPathRoot($DataDir).TrimEnd('\'))'"
 Ok ("Moteur et modèles dans {0} ({1} Go libres)" -f $DataDir, (Gb $drive.FreeSpace))
-if ($drive.FreeSpace -lt 25GB) { Warn "Moins de 25 Go libres sur ce disque : un modèle pèse de 11 à 19 Go." }
+if ($drive.FreeSpace -lt 38GB) { Warn "Moins de 38 Go libres sur ce disque : un modèle pèse de 11 à 33 Go (avec table Engram sur SSD)." }
 $target = Join-Path $DataDir "plugin\$PluginId"
 New-Item -ItemType Directory -Force $target | Out-Null
 # Paseo provides zod and its SDK to plugins: node_modules and test tools are not needed.

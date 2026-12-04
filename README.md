@@ -30,7 +30,7 @@ complémentaires » puis « Exécuter quand même ».
 - Une carte **NVIDIA** de 8 Go ou plus (pilote récent ; **32 Go de RAM requis sur 8 Go de VRAM** pour le profil dédié contexte 32K + vision CPU), ou un **Mac à puce Apple**
   (24 Go de mémoire minimum, 36 Go pour les modèles « 24 Go »).
 - Cartes AMD (Windows et Linux), Intel Arc (Windows seulement) et Mac : prise en charge **expérimentale**.
-- 16 Go de RAM minimum (32 Go conseillés sur 10 à 12 Go, **32 Go obligatoires sur 8 Go de VRAM**) ; 25 Go d'espace disque libre (le modèle pèse de 11 à 19 Go).
+- 16 Go de RAM minimum (32 Go conseillés sur 10 à 12 Go, **32 Go obligatoires sur 8 Go de VRAM**) ; 40 Go d'espace disque libre (les modèles Qwen4 pèsent 25 à 33 Go avec leur table Engram sur SSD ; les autres modèles pèsent 11 à 19 Go).
 - Sur un Linux minimal, l'installateur indique les bibliothèques système à installer
   (libnss3, libasound2, libgomp1 sur Ubuntu).
 

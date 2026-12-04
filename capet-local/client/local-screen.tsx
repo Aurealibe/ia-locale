@@ -393,7 +393,7 @@ export function LocalScreen({ theme, layout }: PluginScreenProps) {
             label="Limiter la réflexion"
             hint={
               values.reasoningLimit
-                ? "Le modèle réfléchit au plus ≈ 4 K tokens en effort Faible, 12 K en Moyen, 32 K en Très élevé, puis passe à l'action. Évite d'attendre de longues minutes."
+                ? "Le modèle réfléchit au plus ≈ 4 K tokens en effort Faible, 12 K en Moyen, 16 K en Élevé, 32 K en Très élevé, puis passe à l'action. Évite d'attendre de longues minutes."
                 : "Réflexion sans limite : parfois meilleure sur les problèmes très durs, mais peut durer de longues minutes en Très élevé."
             }
             value={values.reasoningLimit}
