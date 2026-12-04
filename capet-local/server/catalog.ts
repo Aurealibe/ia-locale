@@ -330,12 +330,13 @@ export const MODELS: CatalogModel[] = [
     reasoningEfforts: ["low", "high", "xhigh"],
   },
   {
-    id: "qwen4-35b-a3b-10go",
-    label: "Qwen4 35B-A3B — 10 Go (32 Go RAM)",
+    id: "qwen4-35b-a3b-8-10go",
+    label: "Qwen4 35B-A3B — 8 et 10 Go (32 Go RAM)",
     technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ3_XXS · contexte 32K · vision CPU",
-    description: "Profil adapté aux cartes 10 Go avec 32 Go de RAM minimum : contexte 32K et vision sur processeur pour garder plus d'experts sur le GPU.",
-    // Measured 2026-12-04 on RTX 4090 (b12977, 10 GB sim ~9 GiB usable, 32K ctx, vision CPU):
-    // 68.2 tok/s decode (+11% vs 64K+GPU vision), 793 tok/s prompt (+22%), 23/42 layers overflowing, ~18 GiB WorkingSet.
+    description: "Profil adapté aux cartes 8 et 10 Go avec 32 Go de RAM minimum : contexte 32K et vision sur processeur pour garder plus d'experts sur le GPU.",
+    // Measured 2026-12-04 on RTX 4090 + 9800X3D (b12977, 32K ctx, vision CPU):
+    // 10 GB sim (~9 GiB): 68.2 tok/s decode, 793 tok/s prompt, 23/42 layers overflowing.
+    //  8 GB sim (~7 GiB): 47-70 tok/s decode, 613-718 tok/s prompt, 31/42 layers overflowing, ~18.2 GiB WorkingSet / 11 GiB commit.
     main: QWEN4_IQ3_MAIN,
     ple: QWEN4_ENGRAM,
     mmproj: QWEN4_MMPROJ,
@@ -344,8 +345,8 @@ export const MODELS: CatalogModel[] = [
     moe: true,
     moeCtx: 32768,
     forceVisionOnCpu: true,
-    recommendedVramGb: 10,
-    minVramGb: 10,
+    recommendedVramGb: 8,
+    minVramGb: 8,
     minRamGb: 28,
     kvKiBPerToken: 15,
     sampling: QWEN_SAMPLING,
