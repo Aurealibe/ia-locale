@@ -21,7 +21,7 @@ Le modèle de référence est Qwen4 35B-A3B, celui que le plugin conseille par d
 | --- | --- | --- | --- | --- | --- | --- |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | b12977 | Oui | Oui | NVIDIA, AMD, Intel Arc, Mac | Oui | **Moteur du plugin** |
 | [PolyStrata](https://github.com/simplexai-labs/PolyStrata) | v0.2.20-poly.10 (2026-12-04) | Oui, depuis cette version | Oui, vérifié ici | NVIDIA RTX 20 à 50 ; AMD compilé mais jamais lancé sur une carte ; Mac en bêta ; pas d'Intel Arc | Oui, RTX 4090 | Candidat « turbo » NVIDIA 16 Go, à revoir dans une ou deux versions |
-| [Strata](https://github.com/Niko1221/Strata) | v0.2.26 (2026-12-04) | Oui, depuis cette version | Oui d'après ses notes de version (UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS), pas vérifié ici | NVIDIA depuis les GTX 10, AMD RX 6000 à 9000, Intel Arc sous Linux, Mac | Non | **Prochain à mesurer** : le seul qui couvre presque le même matériel que llama.cpp |
+| [Strata](https://github.com/Niko1221/Strata) | v0.2.26 (2026-12-04) | Oui, depuis cette version | Annoncé pour les GGUF Unsloth (UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS) ; conversion et Engram à vérifier | NVIDIA depuis les GTX 10, AMD RX 6000 à 9000, Intel Arc sous Linux, Mac | Non | **Prochain à mesurer** : le seul qui couvre presque le même matériel que llama.cpp |
 | [Basalt](https://github.com/jesdga95/basalt) | v0.6.2 (2026-12-02) | Sur la branche principale seulement, pas encore dans une version | Non : son propre fichier `.basalt` de 42,3 Gio, à convertir | NVIDIA RTX 50 et DGX Spark, rien d'autre | Non | Hors plugin (une seule famille de cartes) ; à essayer sur un portable RTX 5080 |
 | [Maya](https://github.com/mw00/project-maya) | v1.1.94 (2026-12-04) | Non | Sans objet | Sans objet | Non | À surveiller seulement |
 
@@ -125,8 +125,10 @@ DFlash2 `Q8_0`, décodage glouton, prompt de maths, RTX 4090 D sous Linux. Son �
 à 210 avec, sur une 4090 : l'écart mesuré tombe à 5 à 10 %.
 
 Recoupement : la doc annonce 245 tok/s pour UD-Q4_K_XL + DFlash2 sous Linux, on mesure 231 à
-235 pour UD-IQ4_XS + DFlash2 sous Windows. Les chiffres du projet sont donc crédibles ; c'est
-la référence llama.cpp et le choix du quant qui font le « 2× ».
+235 pour UD-IQ4_XS + DFlash2 sous Windows. Les vitesses annoncées pour PolyStrata se
+retrouvent donc ici. En revanche on n'a pas reproduit leur référence llama.cpp (autre carte,
+autre quant, autre système) : on ne sait pas d'où vient l'écart entre leur « 2× » et nos 5 à
+10 %.
 
 ### Ce qui marche comme dans llama.cpp, et ce qui diffère
 
@@ -193,12 +195,12 @@ Doc du projet, rien n'est mesuré ici.
   le moteur du plugin.
 - **Qwen4** : la page du modèle existe sur la branche principale (modifiée le 2026-12-04)
   mais pas dans la version 0.6.2. Aujourd'hui il faut compiler le moteur.
-- **Ne lit pas nos GGUF** : un fichier `.basalt` de 42,3 Gio à convertir soi-même depuis le
-  modèle d'origine (experts en NVFP4, vision et brouillonneur MTP inclus).
+- **Ne lit pas nos GGUF** : un fichier `.basalt` de 42,3 Gio, converti depuis le modèle
+  d'origine d'après la page du modèle (experts en NVFP4, vision et brouillonneur MTP inclus).
 - **Vitesses annoncées** sur RTX 5090 à 400 W, contexte 262K : 474 tok/s en conversation avec
   MTP, 500 avec DFlash 2, 310 sans brouillonneur ; lecture d'un prompt de 16K à 16 390 tok/s.
 - **16 Go** : sur une RTX 5060 Ti seule, 13,7 Gio sur la carte et 6,0 Gio d'experts en RAM.
-  Aucune vitesse publiée pour ce profil.
+  Pas de vitesse pour ce profil sur la page du modèle.
 
 À essayer sur un portable RTX 5080 16 Go, pour savoir ce qu'un moteur écrit pour une seule
 architecture gagne vraiment.
