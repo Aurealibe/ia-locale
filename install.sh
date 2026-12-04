@@ -15,6 +15,8 @@
 #   bash install.sh --data-dir /mnt/data/Capet    # moteur et modèles ailleurs
 #   options : --no-model  --skip-node  --unattended
 #   bash install.sh --uninstall                   # tout retirer (--keep-models garde les modèles)
+#   bash install.sh --orca                        # sans Paseo, pour Orca (Linux) : le plugin tourne en
+#                                                 # service utilisateur et la commande omp utilise l'IA locale
 set -uo pipefail
 
 OMP_VERSION="19.1.1"
@@ -24,7 +26,7 @@ GATEWAY="http://127.0.0.1:8190"
 STEPS=7
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-DATA_DIR=""; NO_MODEL=0; SKIP_NODE=0; UNATTENDED=0; UNINSTALL=0; KEEP_MODELS=0
+DATA_DIR=""; NO_MODEL=0; SKIP_NODE=0; UNATTENDED=0; UNINSTALL=0; KEEP_MODELS=0; ORCA=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --data-dir) DATA_DIR="${2:-}"; shift ;;
@@ -34,6 +36,7 @@ while [ $# -gt 0 ]; do
     --unattended) UNATTENDED=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --keep-models) KEEP_MODELS=1 ;;
+    --orca) ORCA=1 ;;
     *) echo "Option inconnue : $1"; exit 2 ;;
   esac
   shift
@@ -101,6 +104,12 @@ case "$OS" in
   Linux) MAC=0 ;;
   *) echo "Système non pris en charge : $OS (Windows : CapetLocal-Setup.exe)"; exit 1 ;;
 esac
+# Mode --orca: what replaces Paseo (service, omp command, ia-locale command).
+SERVICE="capet-local.service"
+UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE"
+BIN_DIR="$HOME/.local/bin"
+WRAPPER_MARK="# capet-local:omp-wrapper"
+[ "$ORCA" = 1 ] && [ "$MAC" = 1 ] && { echo "Le mode --orca n'existe que sous Linux pour l'instant (il s'appuie sur systemd)."; exit 1; }
 # --- Désinstallation ---------------------------------------------------------
 # Retire le plugin et l'agent « IA locale » de Paseo, puis le moteur, l'agent Oh My Pi, les
 # journaux et les modèles. Paseo, Bun et Node.js restent : ils servent à d'autres choses.
@@ -120,6 +129,14 @@ if [ "$UNINSTALL" = 1 ]; then
     case "$A" in n|N) echo "Annulé."; exit 0 ;; esac
   fi
   curl -fsS -m 30 -X POST "$GATEWAY/capet/stop" >/dev/null 2>&1 && ok "Modèle déchargé"
+  # Mode --orca: the service, then the commands this installer wrote (never someone else's omp).
+  if [ -f "$UNIT" ]; then
+    systemctl --user disable --now "$SERVICE" >/dev/null 2>&1
+    rm -f "$UNIT"; systemctl --user daemon-reload >/dev/null 2>&1
+    ok "Service $SERVICE retiré"
+  fi
+  if [ -f "$BIN_DIR/omp" ] && grep -qF "$WRAPPER_MARK" "$BIN_DIR/omp"; then rm -f "$BIN_DIR/omp"; ok "Commande omp de l'IA locale retirée"; fi
+  rm -f "$BIN_DIR/ia-locale"
   PASEO=""
   for c in "/Applications/Paseo.app/Contents/Resources/bin/paseo" "$HOME/Applications/Paseo.app/Contents/Resources/bin/paseo" \
            "/opt/Paseo/resources/bin/paseo" "$HOME/.local/opt/Paseo/resources/bin/paseo" "$(command -v paseo 2>/dev/null)"; do
@@ -139,7 +156,7 @@ if [ "$UNINSTALL" = 1 ]; then
   pkill -f "$DATA_DIR/agent/" 2>/dev/null; sleep 1
   # Only what this installer created: --data-dir may point at a folder with other things.
   for name in runtime plugin agent omp logs; do rm -rf "${DATA_DIR:?}/$name"; done
-  rm -f "$DATA_DIR/state.json" "$DATA_DIR/calibration.json" "$DATA_DIR/contexts.json"
+  rm -f "$DATA_DIR/state.json" "$DATA_DIR/calibration.json" "$DATA_DIR/contexts.json" "$DATA_DIR/settings.json"
   if [ "$KEEP_MODELS" = 1 ]; then
     ok "Fichiers supprimés, modèles gardés dans $DATA_DIR/models"
   else
@@ -155,7 +172,14 @@ fi
 have curl || fail "curl est nécessaire (sudo apt install curl, ou l'équivalent de ta distribution)."
 have tar || fail "tar est nécessaire."
 
-# --- 1. Paseo ---------------------------------------------------------------
+# --- 1. Paseo (ou Orca) -------------------------------------------------------
+if [ "$ORCA" = 1 ]; then
+step 1 "Orca"
+ORCA_CLI="$(command -v orca 2>/dev/null)"; [ -z "$ORCA_CLI" ] && [ -x "$HOME/.orca/cli/bin/orca" ] && ORCA_CLI="$HOME/.orca/cli/bin/orca"
+if [ -n "$ORCA_CLI" ]; then ok "Orca trouvé ($ORCA_CLI) : il lancera l'agent omp, sans passer par Paseo"
+else warn "Orca introuvable ici : la commande omp marchera quand même dans un terminal (https://orca.dev)."; fi
+have systemctl || fail "systemd est nécessaire pour le mode --orca (le plugin y tourne en service utilisateur)."
+else
 step 1 "Paseo"
 find_paseo() {
   local c
@@ -235,6 +259,7 @@ if [ ! -f "$CONFIG" ]; then
 else
   "$PASEO" start --timeout 180 >/dev/null 2>&1
 fi
+fi
 
 # --- 2. Carte graphique -----------------------------------------------------
 step 2 "Carte graphique"
@@ -274,8 +299,18 @@ else
   VRAM_GB=$(( (BEST / 1048576 + 512) / 1024 ))
   ok "Carte AMD, $VRAM_GB Go de VRAM (moteur Vulkan)"
   warn "Cartes AMD : prise en charge expérimentale. Les cartes NVIDIA restent les plus rapides."
-  if ! ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; then
-    fail "Vulkan est absent. Installe-le (Ubuntu : sudo apt install mesa-vulkan-drivers libvulkan1) puis relance l'installation."
+  # grep reads to the end (no -q): with pipefail, an early exit cuts ldconfig off (SIGPIPE) and
+  # the check fails on a big library cache (seen on Arch) although Vulkan is there.
+  if ! { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null | grep 'libvulkan\.so\.1' >/dev/null; then
+    if have pacman; then VK="sudo pacman -S vulkan-radeon vulkan-icd-loader"
+    elif have dnf; then VK="sudo dnf install mesa-vulkan-drivers vulkan-loader"
+    elif have zypper; then VK="sudo zypper install libvulkan_radeon libvulkan1"
+    else VK="sudo apt install mesa-vulkan-drivers libvulkan1"; fi
+    fail "Vulkan est absent. Installe-le ($VK) puis relance l'installation."
+  fi
+  # ROCm (offered on these cards, see catalog.ts) talks to the card through /dev/kfd.
+  if [ -e /dev/kfd ] && [ ! -r /dev/kfd ]; then
+    warn "Le moteur ROCm d'AMD (option) demande l'accès à /dev/kfd : sudo usermod -aG render $USER, puis reconnecte-toi. Vulkan marche sans."
   fi
 fi
 [ "$VRAM_GB" -lt 8 ] && warn "Moins de 8 Go utilisables : aucun modèle n'est conseillé pour cette machine."
@@ -284,7 +319,7 @@ fi
 # engine and 10 to 33 GB of model are downloaded: without it the engine exits with code 127.
 if [ "$MAC" = 0 ]; then
   LDCACHE="$( { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null)"
-  if [ -n "$LDCACHE" ] && ! printf '%s\n' "$LDCACHE" | grep -q 'libgomp\.so\.1'; then
+  if [ -n "$LDCACHE" ] && ! printf '%s\n' "$LDCACHE" | grep 'libgomp\.so\.1' >/dev/null; then
     fail_missing_libs "le moteur llama.cpp" libgomp.so.1
   fi
 fi
@@ -381,10 +416,47 @@ SOURCE="$HERE/$PLUGIN_ID"
 TARGET="$DATA_DIR/plugin/$PLUGIN_ID"
 rm -rf "$TARGET"; mkdir -p "$TARGET"
 # Paseo provides zod and its SDK to plugins: node_modules and test tools are not needed.
-(cd "$SOURCE" && tar -cf - --exclude=./node_modules --exclude=./tools .) | (cd "$TARGET" && tar -xf -) || fail "Copie du plugin impossible."
+(cd "$SOURCE" && tar -cf - --exclude=./node_modules --exclude=./standalone/node_modules --exclude=./tools .) | (cd "$TARGET" && tar -xf -) || fail "Copie du plugin impossible."
 ok "Plugin copié dans $TARGET"
 HELPER="$HERE/setup/install-helper.mjs"
 [ -f "$HELPER" ] || HELPER="$HERE/install-helper.mjs"
+if [ "$ORCA" = 1 ]; then
+  # Without Paseo the plugin runs as a user service (standalone/serve.ts), with the zod Paseo
+  # would have given it. Its gateway answers on the same port: the agents see no difference.
+  (cd "$TARGET/standalone" && "$BUN" install --production >/dev/null 2>&1) || fail "Dépendances du service introuvables (bun install dans $TARGET/standalone)."
+  if gateway_up && ! systemctl --user is-active --quiet "$SERVICE"; then
+    fail "Le port 8190 est déjà pris (le plugin tourne sans doute dans Paseo). Il ne peut servir qu'à l'un des deux : retire-le de Paseo ou arrête Paseo, puis relance."
+  fi
+  mkdir -p "$(dirname "$UNIT")"
+  cat > "$UNIT" <<UNIT_EOF
+[Unit]
+Description=IA locale (capet-local) : passerelle et moteur llama.cpp pour Oh My Pi
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$TARGET/standalone
+ExecStart=$BUN run serve.ts
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
+UNIT_EOF
+  systemctl --user daemon-reload && systemctl --user enable "$SERVICE" >/dev/null 2>&1 && systemctl --user restart "$SERVICE" \
+    || fail "Le service $SERVICE ne démarre pas (systemctl --user status $SERVICE)."
+  "$BUN" "$HELPER" wait-gateway 120 || fail "Le service ne répond pas : journalctl --user -u $SERVICE"
+  ok "Service $SERVICE actif (démarre avec ta session)"
+  [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" = "yes" ] \
+    || warn "Pour qu'il tourne aussi sans session ouverte (connexion SSH seule, Orca à distance) : loginctl enable-linger"
+  mkdir -p "$BIN_DIR"
+  "$BUN" "$HELPER" omp-wrapper "$BIN_DIR/omp" || fail "La commande omp n'a pas pu être écrite."
+  cp "$TARGET/standalone/ia-locale" "$BIN_DIR/ia-locale" && chmod +x "$BIN_DIR/ia-locale"
+  ok "Commande ia-locale : état, vitesse, libérer la VRAM (ia-locale stop)"
+  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "$BIN_DIR n'est pas dans le PATH : ajoute-le pour qu'Orca trouve omp." ;; esac
+else
 "$BUN" "$HELPER" enable-plugins "$CONFIG" || fail "Configuration de Paseo illisible : $CONFIG"
 LISTED="$("$PASEO" plugin ls 2>/dev/null | grep "^$PLUGIN_ID[[:space:]]")"
 # Paseo runs the plugin from the folder it was installed from: after a move of the data
@@ -404,16 +476,26 @@ fi
 "$PASEO" start --timeout 180 >/dev/null 2>&1
 "$BUN" "$HELPER" wait-gateway 180 || fail "Le plugin ne répond pas après le redémarrage de Paseo. Relance l'installation ; si ça persiste, envoie le dossier $DATA_DIR/logs."
 ok "Plugin actif"
+fi
 
 # --- 7. Moteur, modèle et agent ---------------------------------------------
 step 7 "Moteur et modèle"
 if [ "$NO_MODEL" = 1 ]; then
   warn "Ignoré (option --no-model) : choisis un modèle dans Paseo > IA locale."
+elif [ "$ORCA" = 1 ]; then
+  "$BUN" "$HELPER" model-standalone "$DATA_DIR/settings.json" || exit 1
 else
   "$BUN" "$HELPER" model "$PASEO" "$CONFIG" "$HOME/.paseo/plugin-settings/$PLUGIN_ID/local.json" || exit 1
 fi
 
 printf '\n%sTerminé.%s\n' "$C_GREEN" "$C_OFF"
+if [ "$ORCA" = 1 ]; then
+  echo "Dans Orca, crée un agent « OMP » : il utilise l'IA locale. Dans un terminal : omp."
+  echo "Réglages (mêmes clés que la page IA locale de Paseo) : $DATA_DIR/settings.json"
+  echo "Libérer la VRAM : ia-locale stop. État et vitesse : ia-locale status, ia-locale speed."
+  echo "Pour désinstaller : bash CapetLocal-Setup.sh --uninstall"
+  exit 0
+fi
 echo "Ouvre Paseo, crée un agent et choisis « IA locale » comme fournisseur."
 echo "Réglages (modèle, contexte, outils) : Paseo > IA locale."
 echo "Pour désinstaller : relance ce fichier avec --uninstall (bash CapetLocal-Setup.sh --uninstall)."

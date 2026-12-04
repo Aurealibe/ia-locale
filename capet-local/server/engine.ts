@@ -129,6 +129,9 @@ export function makePlan(
       // RX 9070 XT wrote faster with it under Vulkan (6.3 against 4.9 tok/s) while part of
       // the model sat in shared memory: to measure again on a healthy setup. NVIDIA gains
       // from MTP with Vulkan too (RTX 4090, code: 79 tok/s with it, 56 without).
+      // Linux, RX 9070 XT, Qwen4 16 GB profile (13/42 layers on the CPU, see catalog.ts ROCM):
+      // MTP loses everywhere. Vulkan 71.7 -> 62.5 tok/s written, 1244 -> 988 read; ROCm 30.1
+      // -> 29.6 written, 1716 -> 1429 read. Drafts accepted 45-51 % (~70 % on the RTX 4090).
       speculative = model.mtp && gpuVendor !== "amd" ? "mtp" : "none";
   }
   // DFlash drafts break on image inputs, so it always runs text-only.
@@ -404,14 +407,14 @@ async function pinTo(plan: EnginePlan, gpu: GpuInfo | null): Promise<Pin> {
   if (isRocm(plan.variant)) {
     // The caller already checked that ROCm reaches this card. One card, no split:
     // HIP gives wrong output across two different chips (llama.cpp #28676).
-    const card = await rocmCard(plan.exe, gpu.name);
+    const card = await rocmCard(plan.exe, gpu);
     if (!card) return { args: [] };
     if (card.device === "none") return { args: ["--device", "none"] };
     const args = ["--device", card.device, "-sm", "none", "-mg", "0"];
     return card.visible === null ? { args } : { args, env: { ...process.env, HIP_VISIBLE_DEVICES: card.visible } };
   }
   if (plan.variant === "vulkan") {
-    const card = await vulkanCard(plan.exe, gpu.name);
+    const card = await vulkanCard(plan.exe, gpu);
     const env: NodeJS.ProcessEnv = { ...process.env };
     // AMD and Intel drivers on Windows keep "host-visible" VRAM, which the engine asks for
     // first, in shared memory: the whole model can end up there (llama.cpp #12748, #27097).

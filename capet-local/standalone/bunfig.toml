@@ -1,0 +1,2 @@
+# Le plugin importe @getpaseo/plugin et zod, que Paseo lui fournit. Hors de Paseo : preload.ts.
+preload = ["./preload.ts"]

@@ -95,7 +95,7 @@ export default function contribute(server: PluginServerContext) {
         notice: "Le moteur ROCm s'est arrêté ou n'a pas utilisé la carte sur cette machine : l'IA locale est revenue au moteur Vulkan. ROCm sera réessayé au prochain démarrage de Paseo.",
       };
     }
-    if (!(await rocmCard(exe, card.name))) {
+    if (!(await rocmCard(exe, card))) {
       return {
         variant: "vulkan",
         wanted,
@@ -573,7 +573,7 @@ export default function contribute(server: PluginServerContext) {
         label: runtimeLabel(findServerExe(wanted) ? ((engine.isReady() ? engine.currentPlan()?.variant : null) ?? variant) : wanted),
         sizeMb: RUNTIME.downloadMb(wanted),
         download: runtimeDownload(),
-        rocm: ((family) => (family === null ? null : ROCM.byDefault.includes(family) ? ("default" as const) : ("option" as const)))(card ? ROCM.familyFor(card) : null),
+        rocm: ((family) => (family === null ? null : ROCM.isDefault(family) ? ("default" as const) : ("option" as const)))(card ? ROCM.familyFor(card) : null),
       },
       omp: { installed: !!ompInfo.command, version: ompInfo.version },
       node: npx,

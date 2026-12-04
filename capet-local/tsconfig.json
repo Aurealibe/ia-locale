@@ -20,5 +20,10 @@
   "include": [
     "**/*.ts",
     "**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "standalone/node_modules",
+    "standalone/preload.ts"
   ]
 }

@@ -9,8 +9,12 @@ import { paths } from "./paths";
 /** GPU families we run AMD's ROCm engine on (one archive each): discrete RDNA 2, 3 and 4. */
 export type RocmFamily = "gfx103X" | "gfx110X" | "gfx120X";
 
+/** Systems lemonade-sdk publishes ROCm builds for. */
+export type RocmSystem = "win32" | "linux";
+
 /**
- * Windows: CUDA 12.4 / 13.5 on NVIDIA, ROCm on the AMD cards it covers. Linux: CUDA 12.8 / 13.5.
+ * Windows: CUDA 12.4 / 13.5 on NVIDIA, ROCm on the AMD cards it covers. Linux: CUDA 12.8 / 13.5,
+ * ROCm on request.
  * Vulkan on both for the rest. Metal on Apple Silicon Macs.
  */
 export type RuntimeVariant = "cuda-12.4" | "cuda-12.8" | "cuda-13.5" | "vulkan" | "metal" | `rocm-${RocmFamily}`;
@@ -20,9 +24,10 @@ export function isRocm(variant: RuntimeVariant): boolean {
 }
 
 /**
- * AMD's own engine (ROCm/HIP) for Windows, from lemonade-sdk/llamacpp-rocm (MIT): one zip
- * per GPU family that carries the whole ROCm runtime, so the Adrenalin driver is all it
- * needs. The official llama.cpp ROCm zip lacks hipblas.dll and silently runs on the CPU.
+ * AMD's own engine (ROCm/HIP) for Windows and Linux, from lemonade-sdk/llamacpp-rocm (MIT):
+ * one zip per GPU family that carries the whole ROCm runtime, so the graphics driver is all
+ * it needs (Adrenalin on Windows; amdgpu and access to /dev/kfd on Linux, no ROCm package).
+ * The official llama.cpp ROCm zip lacks hipblas.dll and silently runs on the CPU.
  *
  * Where it serves, from published measures (none of ours: we have no Radeon):
  * - RX 9000 (gfx120X), by default. A 27B model with its context fills a 16 GB card, and past
@@ -35,20 +40,48 @@ export function isRocm(variant: RuntimeVariant): boolean {
  *   given wrong answers at full speed on them (llamacpp-rocm #123).
  * Every launch checks that ROCm sees the card and loads onto it; Vulkan takes over otherwise.
  *
+ * Linux, measured 2026-12-04 on an RX 9070 XT 16 GB (Ryzen 7 9800X3D, Arch Linux kernel 7.3,
+ * Mesa RADV 26.3; Qwen4 35B-A3B UD-IQ3_XXS, 64K context, the plugin's own arguments; 16K-token
+ * prompt then 1500 tokens written, mean of runs 2 and 3): Vulkan b12977 reads 1244 tok/s and
+ * writes 71.7; ROCm b1397 reads 1716 (+38 %) but writes 30.1 (-58 %), MTP or not. Both keep
+ * the whole model on the card (fdinfo: 14.7-14.9 GB VRAM, 0.1 GB GTT): RADV does not spill to
+ * shared memory as the Windows driver does. An agent writes more than it reads anew (the
+ * prompt cache keeps the conversation), so Vulkan stays automatic on Linux, ROCm on request.
+ *
  * b1397 = llama.cpp commit 59b71652 (2026-12-04, includes Qwen4 PR #33626) with ROCm 10.3
  * nightly (carries TheRock #9339 pinned host memory fix). Static checksums from checksums.txt.
  */
 export const ROCM = {
   tag: "b1397",
   repo: "lemonade-sdk/llamacpp-rocm",
-  /** Windows archives of that release: size (MB) and SHA-256, from its checksums.txt. */
+  /** Archives of that release per system: size (MB) and SHA-256, from its checksums.txt. */
   families: {
-    gfx103X: { sizeMb: 512, sha256: "96bc9c174b60ab42bfad78dc7458f6d965b3998e51f9117cf582647f2cb766d3" },
-    gfx110X: { sizeMb: 523, sha256: "d48452d495541a7f7aef339fb7eba8addd3ce71ab8497761f0d173c89d282939" },
-    gfx120X: { sizeMb: 669, sha256: "d20a025f7d2f0051fe266d50428aa5419cdb6b9564eda8aea540e82fdddcb271" },
-  } satisfies Record<RocmFamily, { sizeMb: number; sha256: string }>,
-  /** Families where ROCm is the automatic choice. The others get it on request. */
-  byDefault: ["gfx120X"] as RocmFamily[],
+    win32: {
+      gfx103X: { sizeMb: 512, sha256: "96bc9c174b60ab42bfad78dc7458f6d965b3998e51f9117cf582647f2cb766d3" },
+      gfx110X: { sizeMb: 523, sha256: "d48452d495541a7f7aef339fb7eba8addd3ce71ab8497761f0d173c89d282939" },
+      gfx120X: { sizeMb: 669, sha256: "d20a025f7d2f0051fe266d50428aa5419cdb6b9564eda8aea540e82fdddcb271" },
+    },
+    linux: {
+      gfx103X: { sizeMb: 1138, sha256: "34a24137f39614b03b811b55c3db67194be93bfc7fc2f10a3db3410fc384406e" },
+      gfx110X: { sizeMb: 1122, sha256: "bae1b82940be11642267fb3d723a484e27e43b00d5b1eec2a321efca89f23ed3" },
+      gfx120X: { sizeMb: 1187, sha256: "eb23d14dc32ac0944cb94b9ee8f7a26a13e616695db163a2d5f381b6bba7ef38" },
+    },
+  } satisfies Record<RocmSystem, Record<RocmFamily, { sizeMb: number; sha256: string }>>,
+  /** Families where ROCm is the automatic choice, per system. The others get it on request. */
+  byDefault: { win32: ["gfx120X"], linux: [] } as Record<RocmSystem, RocmFamily[]>,
+  /** Systems with a ROCm build, or null. */
+  system(platform: NodeJS.Platform = process.platform): RocmSystem | null {
+    return platform === "win32" || platform === "linux" ? platform : null;
+  },
+  /** Whether automatic picks ROCm for this family on this system. */
+  isDefault(family: RocmFamily, platform: NodeJS.Platform = process.platform): boolean {
+    const system = ROCM.system(platform);
+    return !!system && ROCM.byDefault[system].includes(family);
+  },
+  /** Size and checksum of the archive for this variant on this system. */
+  archive(variant: RuntimeVariant, platform: NodeJS.Platform = process.platform): { sizeMb: number; sha256: string } {
+    return ROCM.families[ROCM.system(platform) ?? "win32"][ROCM.family(variant)];
+  },
   /**
    * PCI device id of the chip -> family: what decides. An AMD chip that is not listed is
    * not covered (RDNA 1, every integrated chip, a chip newer than this list) and Vulkan
@@ -87,8 +120,8 @@ export const ROCM = {
   ] as [RegExp, RocmFamily][],
   /** The family whose archive runs this card, or null. */
   familyFor(gpu: Pick<GpuInfo, "vendor" | "name" | "deviceId">, platform: NodeJS.Platform = process.platform): RocmFamily | null {
-    if (platform !== "win32") return null;
-    if (existsSync(paths.rocmTest)) return "gfx120X";
+    if (!ROCM.system(platform)) return null;
+    if (platform === "win32" && existsSync(paths.rocmTest)) return "gfx120X";
     if (gpu.vendor !== "amd") return null;
     if (gpu.deviceId) {
       const known = Object.entries(ROCM.devices).find(([, ids]) => ids.includes(gpu.deviceId));
@@ -101,8 +134,8 @@ export const ROCM = {
   family(variant: RuntimeVariant): RocmFamily {
     return variant.slice("rocm-".length) as RocmFamily;
   },
-  asset(variant: RuntimeVariant): string {
-    return `llama-${ROCM.tag}-windows-rocm-${ROCM.family(variant)}-x64.zip`;
+  asset(variant: RuntimeVariant, platform: NodeJS.Platform = process.platform): string {
+    return `llama-${ROCM.tag}-${platform === "win32" ? "windows" : "ubuntu"}-rocm-${ROCM.family(variant)}-x64.zip`;
   },
 };
 
@@ -203,7 +236,7 @@ export const RUNTIME = {
   variantFor(gpu: Pick<GpuInfo, "vendor" | "computeCap" | "name" | "deviceId">, backend: Backend = "auto", platform: NodeJS.Platform = process.platform): RuntimeVariant {
     if (platform === "darwin") return "metal";
     const family = backend === "vulkan" ? null : ROCM.familyFor(gpu, platform);
-    if (family && (backend === "rocm" || ROCM.byDefault.includes(family))) return `rocm-${family}`;
+    if (family && (backend === "rocm" || ROCM.isDefault(family, platform))) return `rocm-${family}`;
     if (backend === "vulkan" || gpu.vendor !== "nvidia") return "vulkan";
     if (gpu.computeCap >= 12) return "cuda-13.5";
     return platform === "win32" ? "cuda-12.4" : "cuda-12.8";
@@ -212,7 +245,7 @@ export const RUNTIME = {
   assets(variant: RuntimeVariant, platform: NodeJS.Platform = process.platform): string[] {
     const { tag } = RUNTIME;
     if (variant === "metal") return [`llama-${tag}-bin-macos-arm64.tar.gz`];
-    if (isRocm(variant)) return [ROCM.asset(variant)];
+    if (isRocm(variant)) return [ROCM.asset(variant, platform)];
     if (platform === "win32") {
       const engine = `llama-${tag}-bin-win-${variant}-x64.zip`;
       return variant === "vulkan" ? [engine] : [engine, `cudart-llama-bin-win-${variant}-x64.zip`];
@@ -222,7 +255,7 @@ export const RUNTIME = {
   },
   /** Approximate download, shown before it starts (MB). */
   downloadMb(variant: RuntimeVariant): number {
-    if (isRocm(variant)) return ROCM.families[ROCM.family(variant)].sizeMb;
+    if (isRocm(variant)) return ROCM.archive(variant).sizeMb;
     return variant === "vulkan" || variant === "metal" ? 30 : 650;
   },
 };

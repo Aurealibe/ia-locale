@@ -1,5 +1,5 @@
 import { execCommand } from "@getpaseo/plugin/server";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isRocm, ROCM, RUNTIME, type RuntimeVariant } from "./catalog";
 import { jobProgress, startJob } from "./download";
@@ -44,6 +44,28 @@ async function assetSizes(repo: string, tag: string): Promise<Map<string, number
   }
 }
 
+/**
+ * Linux ROCm engines come as flat zip archives (llama-server at the top). Whatever unpacks
+ * them on this PC: bsdtar (libarchive), unzip, or Python, which every distribution has.
+ */
+async function unzip(archive: string, dir: string): Promise<void> {
+  const tools: [string, string[]][] = [
+    ["bsdtar", ["-xf", archive, "-C", dir]],
+    ["unzip", ["-q", "-o", archive, "-d", dir]],
+    ["python3", ["-I", "-m", "zipfile", "-e", archive, dir]],
+  ];
+  let last: unknown = null;
+  for (const [tool, args] of tools) {
+    try {
+      await execCommand(tool, args, { timeout: 600_000 });
+      return;
+    } catch (error) {
+      last = error;
+    }
+  }
+  throw new Error(`Impossible de décompresser ${archive} : installe unzip ou bsdtar (${last instanceof Error ? last.message : String(last)})`);
+}
+
 export async function installRuntime(variant: RuntimeVariant): Promise<void> {
   const dir = runtimeDir(variant);
   const staging = join(paths.runtime, "_download");
@@ -55,7 +77,7 @@ export async function installRuntime(variant: RuntimeVariant): Promise<void> {
     dest: join(staging, name),
     size: sizes.get(name),
     // A third-party build: only the archive this version was checked with.
-    sha256: isRocm(variant) ? ROCM.families[ROCM.family(variant)].sha256 : undefined,
+    sha256: isRocm(variant) ? ROCM.archive(variant).sha256 : undefined,
   }));
 
   return startJob(JOB_KEY, "Moteur llama.cpp", files, async () => {
@@ -67,8 +89,11 @@ export async function installRuntime(variant: RuntimeVariant): Promise<void> {
       // Full path: with Git's Unix tools first in PATH, "tar.exe" is GNU tar, which reads
       // "C:\..." as a remote host ("Cannot connect to C: resolve failed").
       if (IS_WINDOWS) await execCommand(WINDOWS_TAR, ["-xf", file.dest, "-C", dir], { timeout: 300_000 });
+      else if (file.dest.endsWith(".zip")) await unzip(file.dest, dir);
       else await execCommand("tar", ["-xzf", file.dest, "-C", dir, "--strip-components=1"], { timeout: 300_000 });
     }
+    // A zip keeps no Unix permissions once unpacked by Python: the engine must stay runnable.
+    if (!IS_WINDOWS) for (const name of readdirSync(dir)) if (name.startsWith("llama-") || name.startsWith("ggml-")) chmodSync(join(dir, name), 0o755);
     if (!existsSync(join(dir, SERVER))) {
       const nested = readdirSync(dir).find((entry) => existsSync(join(dir, entry, SERVER)));
       if (!nested) throw new Error(`${SERVER} introuvable dans l'archive`);
