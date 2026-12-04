@@ -83,6 +83,13 @@ Pour maximiser la mémoire utile et accélérer la première réponse (surtout s
 - **Isolation MCP et découvertes externes** : `mcp.enableProjectConfig: false`, `tools.commandNotices: false` et blocage des providers tiers (`claude`, `codex`, `cursor`, `gemini`, `opencode`, `windsurf`, `cline`, `vscode`, `claude-plugins`, `agent-plugins`, `mcp-json`, `omp-plugins`, `agents`) pour qu'aucun MCP ou skill installé ailleurs sur le PC ne vienne gonfler le contexte en silence.
 - **Indicateur de contexte recalibré** : `OMP_BASE_TOKENS` passé de `8300` à `5500` dans `capet-local/server/catalog.ts`.
 
+## Autres moteurs suivis
+
+Le plugin tourne sur llama.cpp. On suit et on mesure quatre autres moteurs (Strata, PolyStrata,
+Basalt, Maya) pour savoir si l'un d'eux mérite d'être proposé en option : compatibilité
+matérielle, mesures face à llama.cpp et prochains essais sont dans [MOTEURS.md](MOTEURS.md).
+Aucun n'est installé par le plugin.
+
 ## Mettre à jour, désinstaller
 
 - **Mettre à jour** : télécharge le nouvel installateur et lance-le. Il remplace le plugin sans

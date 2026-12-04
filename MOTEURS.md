@@ -1,0 +1,266 @@
+# Moteurs d'inférence suivis
+
+Le plugin tourne sur **llama.cpp**, et sur lui seul. Cette page suit quatre autres moteurs
+(Strata, PolyStrata, Basalt, Maya) pour savoir si l'un d'eux mérite un jour d'être proposé en
+option. **Aucun n'est installé, téléchargé ni lancé par le plugin ou par l'installateur.**
+
+Dernière mise à jour : 2026-12-04. Ces projets sortent une version presque chaque jour : un
+chiffre de plus d'une semaine est probablement dépassé.
+
+Chaque chiffre de cette page porte sa source :
+
+- **mesuré ici** : sur notre PC de test, avec le protocole décrit plus bas ;
+- **doc du projet** : annoncé par le dépôt du moteur, pas vérifié par nous ;
+- **tiers** : mesuré par quelqu'un d'autre, sur une autre machine.
+
+## Vue d'ensemble
+
+Le modèle de référence est Qwen4 35B-A3B, celui que le plugin conseille par défaut.
+
+| Moteur | Version vue | Qwen4 35B-A3B | Charge nos GGUF Unsloth et notre Engram tels quels | Matériel pour Qwen4 | Mesuré ici | Place dans le plugin |
+| --- | --- | --- | --- | --- | --- | --- |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | b12977 | Oui | Oui | NVIDIA, AMD, Intel Arc, Mac | Oui | **Moteur du plugin** |
+| [PolyStrata](https://github.com/simplexai-labs/PolyStrata) | v0.2.20-poly.10 (2026-12-04) | Oui, depuis cette version | Oui, vérifié ici | NVIDIA RTX 20 à 50 ; AMD compilé mais jamais lancé sur une carte ; Mac en bêta ; pas d'Intel Arc | Oui, RTX 4090 | Candidat « turbo » NVIDIA 16 Go, à revoir dans une ou deux versions |
+| [Strata](https://github.com/Niko1221/Strata) | v0.2.26 (2026-12-04) | Oui, depuis cette version | Oui d'après ses notes de version (UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS), pas vérifié ici | NVIDIA depuis les GTX 10, AMD RX 6000 à 9000, Intel Arc sous Linux, Mac | Non | **Prochain à mesurer** : le seul qui couvre presque le même matériel que llama.cpp |
+| [Basalt](https://github.com/jesdga95/basalt) | v0.6.2 (2026-12-02) | Sur la branche principale seulement, pas encore dans une version | Non : son propre fichier `.basalt` de 42,3 Gio, à convertir | NVIDIA RTX 50 et DGX Spark, rien d'autre | Non | Hors plugin (une seule famille de cartes) ; à essayer sur un portable RTX 5080 |
+| [Maya](https://github.com/mw00/project-maya) | v1.1.94 (2026-12-04) | Non | Sans objet | Sans objet | Non | À surveiller seulement |
+
+Les quatre sont sous licence MIT et parlent l'API OpenAI et l'API Anthropic en local. Strata
+est le tronc (créé le 2026-09-24) ; Basalt en est un fork, Maya en est issu, PolyStrata
+reprend son moteur et en ajoute un second. Ces trois dépôts ont été créés le 2026-10-06.
+
+## PolyStrata face à llama.cpp, mesuré ici
+
+### Verdict
+
+- **Plus rapide à quant égal, mais loin du « 2× » de son graphique.** Sur une carte 24 Go,
+  il écrit 5 à 10 % plus vite que llama.cpp (10 à 20 % en réflexion) et lit les prompts
+  40 % moins vite.
+- **Le vrai gain est sous budget de VRAM.** Quand une partie du modèle déborde en RAM, il lit
+  les prompts 2 à 3,3 fois plus vite. L'écriture gagne 40 à 65 % à 16 Go, 17 % à 12 Go, rien
+  à 8 Go. À 12 et 8 Go, elle est même plus lente que llama.cpp juste après la lecture à froid
+  d'un long prompt.
+- **Pas assez de matériel couvert pour remplacer llama.cpp.** Qwen4 n'a de binaire éprouvé
+  que pour NVIDIA.
+- **Intégrable.** Il charge nos fichiers sans conversion ; l'API, les outils, le raisonnement
+  et la vision fonctionnent.
+
+### Conditions
+
+- PC : RTX 4090 24 Go (pilote 621.01), Ryzen 7 9800X3D, 32 Go de RAM, Windows 11.
+- PolyStrata : binaire Windows officiel `strata-poly-windows-x64-ba2ae79b8a871167.zip`
+  (SHA-256 conforme aux notes de version), CUDA 13.
+- llama.cpp : `llama-server` b12977 CUDA 12.4, celui du plugin, lancé avec les arguments
+  exacts du plugin.
+- Contexte 64K, vision chargée, une conversation, environ 22,5 Gio de VRAM libres au
+  lancement.
+- Écriture : 1 200 tokens de code, réflexion coupée sauf mention. « Prod » = l'échantillonnage
+  du plugin (`temperature 1.0, top_p 0.95, top_k 20`).
+- Vitesses lues dans les `timings` de chaque serveur et recoupées avec l'horloge du client.
+
+### Carte 24 Go, UD-IQ4_XS
+
+| Mesure | llama.cpp + MTP (3 passes) | PolyStrata, MTP par défaut (2 passes) | PolyStrata + DFlash2 | PolyStrata + BasinKV |
+| --- | ---: | ---: | ---: | ---: |
+| Chargement | 13,8 à 14,8 s | 27 à 30 s | 26,6 s | 29,1 s |
+| VRAM du processus en charge | 21,9 Gio | 21,2 Gio | 21,2 Gio | 21,2 Gio |
+| RAM libre minimale du PC | 0,1 à 1,0 Gio | 5,5 à 7,8 Gio | 6,8 Gio | 7,6 Gio |
+| Écriture, glouton | 189 à 200 tok/s | 208 à 247 | 231 | 218 |
+| Écriture, « prod » | 203 à 210 | 220 à 224 | 235 | 233 |
+| Écriture « prod », réflexion seule | 147 à 157 | 171 à 178 | 175 | non mesuré |
+| Écriture sans spéculatif | 144 à 146 | 197 à 203 | non mesuré | non mesuré |
+| Lecture d'un prompt de 8 667 tokens | 5 240 à 5 730 tok/s (1,5 à 1,7 s) | 3 343 à 3 348 (2,6 s) | 3 060 (2,8 s) | 7 048 (1,25 s) |
+| Lecture d'un prompt de 13 664 tokens | 5 873 (2,4 s) | 3 318 (4,1 s) | 3 076 (4,5 s) | non mesuré |
+| Tour 2, délai avant le premier token | 0,10 à 0,14 s | 0,08 à 0,13 s | 0,09 à 0,16 s | 0,09 s |
+
+Le cache de préfixe fonctionne sur les deux moteurs : au tour 2, 8 762 tokens sur 8 785 sont
+réutilisés, et 13 691 à 13 726 sur 13 760 à 13 795.
+
+BasinKV lit plus vite parce que c'est une attention approchée : il garde 2 048 tokens exacts
+en VRAM et ne rappelle depuis la RAM que les blocs les mieux notés. Sa qualité sur de longs
+contextes n'a pas été vérifiée ici.
+
+### Cartes 16, 12 et 8 Go, UD-IQ3_XXS
+
+La 4090 est bridée à un budget de VRAM (taille de la carte moins 1 Gio). llama.cpp reçoit le
+`--fit-target` que calcule le plugin, PolyStrata un `--vram-reserve-mib` recalibré pour tenir
+le même budget.
+
+| Profil | Moteur | VRAM tenue | Écriture glouton / prod | Lecture 8,7K (délai) | Lecture 13,7K (délai) | Écriture juste après la lecture à froid (8,7K / 13,7K) | Écriture au tour suivant | RAM libre min. |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 Go, 64K | llama.cpp | 14,7 à 14,9 Gio | 111 / 109 | 1 294 (6,7 s) | 1 337 (10,4 s) | 94 / 87 | 93 | 3,1 Gio |
+| 16 Go, 64K | PolyStrata | 14,6 à 15,1 Gio | 158 / 180 | 2 513 (3,5 s) | 2 645 (5,2 s) | 141 / 120 | 152 | 6,0 Gio |
+| 12 Go, 64K | llama.cpp | 10,8 à 11,0 Gio | 78 / 81 | 764 (11,4 s) | 800 (17,3 s) | 70 / 64 | 71 | 2,8 Gio |
+| 12 Go, 64K | PolyStrata | 10,5 à 11,1 Gio | 91 / 96 | 1 972 (4,4 s) | 2 177 (6,3 s) | 58 / 53 | 84 | 6,0 Gio |
+| 8 Go, 32K, vision CPU | llama.cpp | 6,8 à 7,0 Gio | 65 / 67 | 617 (14,1 s) | 655 (21,1 s) | 58 / 54 | 57 | 2,5 Gio |
+| 8 Go, 32K, vision CPU | PolyStrata | 6,1 à 6,6 Gio | 62 / 73 | 1 795 (4,8 s) | 2 138 (6,4 s) | 41 / 34 | 58 | 4,1 Gio |
+
+Temps total du premier tour d'agent (13,7K tokens lus, puis un appel d'outil) : 10,7 / 17,8 /
+21,7 s pour llama.cpp à 16 / 12 / 8 Go, contre 5,6 / 7,2 / 7,8 s pour PolyStrata. Outils,
+raisonnement et vision corrects sur les six lignes.
+
+### Limites de ces mesures
+
+- **Une seule passe** par profil bridé ; deux ou trois sur IQ4_XS, où la dispersion atteint
+  ±5 % (et 208 à 247 tok/s sur le glouton de PolyStrata).
+- **La carte est une 4090 dont on bride la VRAM.** Une vraie carte de 8, 12 ou 16 Go a moins
+  de débit mémoire : les deux moteurs y seront plus lents, pas forcément dans les mêmes
+  proportions.
+- **UD-IQ3_XXS n'est pas dans la liste officielle de PolyStrata** (UD-IQ2_XS, Q2_K_XL,
+  Q3_K_XL, IQ4_XS, Q4_K_XL, Q6_K_XL, Q8_K_XL). Il charge et tourne, sans garantie du projet.
+- **32 Go de RAM pour 32 Go de fichiers** : les chargements à froid n'ont pas été isolés. À
+  12 et 8 Go, PolyStrata ne s'est accordé que 1,0 et 3,6 Gio de RAM pour les experts hors
+  VRAM ; `--ram-experts-mib -1` n'a pas été essayé et pourrait corriger la baisse d'écriture
+  après un long prompt.
+- Sur le profil 8 Go, PolyStrata a tourné avec environ 0,4 Gio de VRAM de moins que llama.cpp.
+- Fils du processeur : 8 pour llama.cpp (réglage du plugin), 11 pour PolyStrata (son défaut).
+- AMD, Intel, Mac et Linux n'ont pas été testés ici.
+
+### D'où vient le « 399 tok/s » du graphique
+
+Doc du projet : UD-IQ2_XS (le plus petit quant, entièrement en VRAM) avec le brouillonneur
+DFlash2 `Q8_0`, décodage glouton, prompt de maths, RTX 4090 D sous Linux. Son « 2,05× » face
+à llama.cpp est mesuré sur une RTX PRO 6000 96 Go : 301,1 tok/s contre 146,8 pour un
+`llama-server` avec MTP. Ici, notre llama.cpp b12977 fait 144 à 146 tok/s **sans** MTP et 203
+à 210 avec, sur une 4090 : l'écart mesuré tombe à 5 à 10 %.
+
+Recoupement : la doc annonce 245 tok/s pour UD-Q4_K_XL + DFlash2 sous Linux, on mesure 231 à
+235 pour UD-IQ4_XS + DFlash2 sous Windows. Les chiffres du projet sont donc crédibles ; c'est
+la référence llama.cpp et le choix du quant qui font le « 2× ».
+
+### Ce qui marche comme dans llama.cpp, et ce qui diffère
+
+| Fonction | PolyStrata | Vérifié ici |
+| --- | --- | --- |
+| API OpenAI et flux SSE | Oui, mais le serveur HTTP est un programme Python (`terminal/serve/server.py`, Python 3.10+) qui pilote `strata-poly.exe` | Oui |
+| Appels d'outils | Oui, avec le gabarit Jinja du GGUF (extrait une fois par quant, quelques secondes) | Oui, sur tous les profils |
+| Raisonnement | `reasoning_content`, `reasoning_effort` off / low / high / xhigh | Oui. Différence : le serveur ferme la réflexion aux 3/4 de `max_tokens` pour garder la place de la réponse |
+| Vision `mmproj-BF16.gguf` | Oui, dans un processus séparé (1 054 Mio de VRAM, ou processeur) | Oui, avec MTP comme avec DFlash2 |
+| Table Engram | Pas d'option `--ple` : le moteur cherche un fichier `…-00002-of-00002.gguf` à côté du premier | Oui : notre fichier Engram est accepté tel quel sous ce nom, 0 VRAM |
+| MTP | Intégré, actif par défaut | Oui, 63 à 77 % de brouillons acceptés. Il ajoute environ 10 % au moteur nu, contre 40 % chez llama.cpp |
+| DFlash2 | Poids séparés de 790 Mo | Oui. Face au MTP : +5 à +7 % en écriture, −8 % en lecture, +542 Mio de VRAM |
+| Cache de préfixe entre les tours | Oui | Oui |
+| Budget de VRAM | Répartition par expert, ajustée en cours de route, mais pas de cible : seulement une réserve (`--vram-reserve-mib`) | Dépassement de 1,6 à 2,0 Gio du budget visé sans recalibrage |
+
+### Matériel pour Qwen4 (doc du projet)
+
+| Cible | État |
+| --- | --- |
+| NVIDIA RTX 20 / 30 / 40 / 50 | Binaire prêt, CUDA 13, pilote 580 ou plus récent. Mesuré par le projet sur RTX 4090 D, RTX 5060 Laptop et RTX PRO 6000 ; ici sur RTX 4090 |
+| NVIDIA GTX 10, V100 | Pas de binaire : à compiler sur le PC, « untested » pour Qwen4 |
+| AMD | Binaire prêt (HIP / ROCm), Windows et Linux, mais « not yet measured on physical AMD GPU hardware ». Pas de vision, pas de Vulkan |
+| Intel Arc | Non |
+| Mac à puce Apple | Bêta (Metal, macOS 15+). Mesuré par le projet sur un M5 Ultra 256 Go seulement |
+
+### Ce qu'il faudrait pour le proposer dans le plugin
+
+1. Embarquer un Python et ses paquets, plus deux DLL CUDA 13 (environ 0,4 Go), et exiger le
+   pilote NVIDIA 580 ou plus récent.
+2. Créer un lien `…-00002-of-00002.gguf` vers l'Engram déjà téléchargé (aucun octet de plus).
+3. Remplacer `--fit-target` par un calcul de réserve de VRAM, avec environ 2,2 Gio de marge
+   quand la vision est sur la carte, et le vérifier après chargement.
+4. Attendre une ou deux versions : le support de Qwen4 est sorti le jour du test.
+
+## Strata
+
+Doc du projet (notes de la version 0.2.26, sortie le 2026-12-04), rien n'est mesuré ici.
+
+- **Qwen4** arrive avec cette version, dans un moteur à part (`strata-q4-lite` 0.1.74). Il lit
+  ses propres fichiers `.strata` (Compact 11,49 Go pour 12 Gio de VRAM, Balanced 22,64 Go pour
+  24 Gio, Ultra 28,08 Go pour 32 Gio) **et les GGUF Unsloth UD-Q4_K_XL, UD-IQ4_XS et
+  UD-IQ3_XXS**, soit les deux quants du plugin. Un brouillonneur MTP est proposé en option.
+- **Matériel annoncé** : NVIDIA des GTX 10 aux RTX 50 (paquets CUDA 12.9 et CUDA 13.0) sous
+  Windows et Linux, DGX Spark ; AMD RX 6000, 7000 et 9000 sous Windows et Linux, Strix
+  Halo sous Linux ; Intel Arc sous Linux (Windows annoncé) ; Mac à puce Apple, macOS 15+.
+- **Ce que le projet a réellement testé** : contrôle de qualité sur RTX 3060, 3090, 4090,
+  5070, 5090, A6000, PRO 6000, Tesla P100 et DGX Spark ; sous Linux, Radeon AI PRO R9700
+  (36 prompts sur 36), RX 7900 XT et RX 6700 XT (12 sur 36) ; un Mac M5 Max.
+- **Ce qu'il n'a pas lancé sur une carte** : les paquets AMD pour Windows, les paquets Linux
+  tels que livrés (AMD et NVIDIA) et les paquets Intel. La vision n'a été testée que sur Mac.
+- **Poids** : le moteur Qwen4 pour Windows pèse 562 Mo (CUDA 13) ou 921 Mo (CUDA 12).
+- **Agents** : `strata connect` écrit la configuration d'Oh My Pi, entre autres.
+
+C'est le candidat le plus intéressant pour le plugin : il annonce presque le même matériel
+que llama.cpp. À vérifier avant tout : qu'il charge bien notre Engram, sa vitesse de lecture
+des prompts, et s'il lui faut un Python à côté.
+
+## Basalt
+
+Doc du projet, rien n'est mesuré ici.
+
+- **Une seule famille de cartes** : NVIDIA Blackwell (RTX 50, DGX Spark), sous Linux et
+  Windows, CUDA 13. Rien pour les RTX 20 à 40, AMD, Intel ou Mac : il ne peut donc pas devenir
+  le moteur du plugin.
+- **Qwen4** : la page du modèle existe sur la branche principale (modifiée le 2026-12-04)
+  mais pas dans la version 0.6.2. Aujourd'hui il faut compiler le moteur.
+- **Ne lit pas nos GGUF** : un fichier `.basalt` de 42,3 Gio à convertir soi-même depuis le
+  modèle d'origine (experts en NVFP4, vision et brouillonneur MTP inclus).
+- **Vitesses annoncées** sur RTX 5090 à 400 W, contexte 262K : 474 tok/s en conversation avec
+  MTP, 500 avec DFlash 2, 310 sans brouillonneur ; lecture d'un prompt de 16K à 16 390 tok/s.
+- **16 Go** : sur une RTX 5060 Ti seule, 13,7 Gio sur la carte et 6,0 Gio d'experts en RAM.
+  Aucune vitesse publiée pour ce profil.
+
+À essayer sur un portable RTX 5080 16 Go, pour savoir ce qu'un moteur écrit pour une seule
+architecture gagne vraiment.
+
+## Maya
+
+Doc du projet, rien n'est mesuré ici.
+
+- **Pas de Qwen4** au 2026-12-04. Maya vise les très gros modèles : GLM-5.3 (744B),
+  DeepSeek-V4.1-Flash (748B), MiniMax-M3.1-Flash (428B), GLM-5.3-Flash (321B), Hy4-Flash
+  (220B), Ling-3.2-air (128B), et Inkling 2 Mini (26B) pour le plus petit.
+- **Matériel** : NVIDIA depuis les RTX 20 et la V100, une à seize cartes ; AMD RX 7900,
+  RX 9070, Strix Halo ; Intel Arc en aperçu pour Inkling 2 Mini seulement. 32 Go de RAM au
+  minimum, un SSD NVMe, et 75 à 470 Go de disque selon le modèle.
+
+Sans rapport avec le plugin tant qu'il propose des modèles de 27 à 35B. À regarder de nouveau
+si un modèle de 100B et plus devient utilisable sur un PC de 32 à 64 Go de RAM.
+
+## Mesures de tiers
+
+[Article de chats-llm.com](https://chats-llm.com/en/blog/strata-vs-basalt-qwen38-32gb-vram),
+banc RTX 5080 16 Go + RTX 4060 Ti 16 Go sous Windows 11. Aucun de ces chiffres ne porte sur
+Qwen4.
+
+- Ornith-1.5 passé de `llama-server` à PolyStrata : +15,4 % en écriture (254,3 contre
+  220,3 tok/s), pour une lecture de prompt environ quatre fois plus lente. Nos mesures sur
+  Qwen4 ne retrouvent pas ce « quatre fois » : 40 % plus lent à 24 Go, plus rapide sous budget
+  de VRAM.
+- Inkling 2 Mini sur une RTX 5080 seule : Strata 295,7 tok/s (2026-11-28) ; PolyStrata 274,0
+  puis 344,1 (2026-12-01) puis 256,5 à 276,7 (2026-12-02) ; Maya 97,9 puis 202,6. Le premier
+  change d'une semaine à l'autre.
+- Sa règle, qu'on reprend : une vitesse d'écriture ne dit rien sans le délai avant le premier
+  token et le temps total. Leur réglage à 170 tok/s gelait 22 secondes à chaque tour.
+
+## Comment on mesure
+
+Pour qu'une mesure entre dans cette page :
+
+1. **Même PC, même soir, mêmes fichiers.** Le moteur testé et llama.cpp chargent le même GGUF
+   et le même Engram ; llama.cpp est lancé avec les arguments exacts du plugin.
+2. **Même budget de VRAM.** Vérifié après chargement au compteur de Windows par processus,
+   pas sur la foi de l'option passée.
+3. **Trois chiffres, jamais un seul** : l'écriture (1 200 tokens de code, en glouton puis avec
+   l'échantillonnage du plugin), la lecture d'un long prompt (8,7K et 13,7K tokens, avec le
+   délai avant le premier token), et l'écriture au tour suivant.
+4. **Un tour d'agent complet** : long prompt, appel d'outil, résultat, réponse. Plus un test
+   de raisonnement et un test de vision.
+5. **Le nombre de passes est écrit**, avec la dispersion quand il y en a plusieurs.
+6. **Le binaire vient de la page de versions du projet**, son empreinte SHA-256 est comparée
+   à celle publiée, et il tourne dans un dossier à part, sans toucher à l'installation du
+   plugin.
+
+## À mesurer
+
+Liste au 2026-12-04, dans l'ordre.
+
+1. **Strata 0.2.26** sur la RTX 4090, même protocole, sur UD-IQ4_XS puis UD-IQ3_XXS à 16, 12
+   et 8 Go.
+2. **PolyStrata sur une vraie carte 16 Go** (portable RTX 5080) : c'est là que son avantage
+   est le plus net, et c'est le chiffre qui repose aujourd'hui sur une 4090 bridée.
+3. **Basalt** sur le même portable, quand Qwen4 sera dans une version.
+4. **PolyStrata à 12 et 8 Go avec `--ram-experts-mib -1`**, pour voir si la baisse d'écriture
+   après un long prompt disparaît.
+5. **Une Radeon** : aucun de ces moteurs n'a de chiffre Qwen4 vérifié sur une carte AMD sous
+   Windows.
