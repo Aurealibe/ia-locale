@@ -257,6 +257,16 @@ const QWEN4_MMPROJ: HfFile = {
   localName: "Qwen4-35B-A3B-mmproj-BF16.gguf",
 };
 
+/** Shared UD-IQ3_XXS weights used by both the 12-16 GB and 10 GB Qwen4 profiles. */
+const QWEN4_IQ3_MAIN: HfFile = {
+  repo: "unsloth/Qwen4-35B-A3B-GGUF",
+  file: "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+  revision: QWEN4_REVISION,
+  size: 17214963808,
+  sha256: "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb",
+  localName: "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+};
+
 /** ByteShape's repo, pinned: a re-upload on `main` would no longer match the sizes and hashes below. */
 const BYTESHAPE_REVISION = "83dc80a65cb948b8e5a9dd9776eda7425180dacc";
 
@@ -300,42 +310,13 @@ export const MODELS: CatalogModel[] = [
   },
   {
     id: "qwen4-35b-a3b-16",
-    label: "Qwen4 35B-A3B — 16 Go",
+    label: "Qwen4 35B-A3B — 12 et 16 Go",
     technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ3_XXS",
-    description: "Hybride VRAM + RAM (64K de contexte) : quelques experts passent en RAM si besoin, la table Engram (10,7 Go) reste sur le SSD.",
-    main: {
-      repo: "unsloth/Qwen4-35B-A3B-GGUF",
-      file: "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
-      revision: QWEN4_REVISION,
-      size: 17214963808,
-      sha256: "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb",
-      localName: "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
-    },
-    ple: QWEN4_ENGRAM,
-    mmproj: QWEN4_MMPROJ,
-    mtp: true,
-    mtpDraftMax: 2,
-    moe: true,
-    recommendedVramGb: 16,
-    minVramGb: 14,
-    kvKiBPerToken: 15,
-    sampling: QWEN_SAMPLING,
-    ompCompat: QWEN_COMPAT,
-    reasoningEfforts: ["low", "high", "xhigh"],
-  },
-  {
-    id: "qwen4-35b-a3b-12",
-    label: "Qwen4 35B-A3B — 12 Go",
-    technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ2_S",
-    description: "Hybride VRAM + RAM (64K de contexte) : une partie des experts tourne en RAM, la table Engram (10,7 Go) reste sur le SSD.",
-    main: {
-      repo: "unsloth/Qwen4-35B-A3B-GGUF",
-      file: "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
-      revision: QWEN4_REVISION,
-      size: 14020075616,
-      sha256: "532ceb5d5b32f90d3a75abc52d574440c1eef7bc4b8c32449e26bd33865157fc",
-      localName: "Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
-    },
+    description: "Hybride VRAM + RAM (64K de contexte, qualité 3-bit propre dès le 1er jet) : 32 Go de RAM conseillés sur 12 Go ; la table Engram (10,7 Go) reste sur le SSD.",
+    // Measured 2026-12-04 on RTX 4090 (b12977, MTP depth 2, 64K ctx):
+    // 16 GB sim: 99.6 tok/s decode, 1226 tok/s prompt, 13/42 layers overflowing, Tetris first-shot clean.
+    // 12 GB sim: 77.4 tok/s decode (same speed as UD-IQ2_S thanks to 66.2% MTP), 23/42 overflowing, Breakout first-shot clean (8 turns vs 61 for IQ2_S).
+    main: QWEN4_IQ3_MAIN,
     ple: QWEN4_ENGRAM,
     mmproj: QWEN4_MMPROJ,
     mtp: true,
@@ -343,6 +324,29 @@ export const MODELS: CatalogModel[] = [
     moe: true,
     recommendedVramGb: 12,
     minVramGb: 11,
+    kvKiBPerToken: 15,
+    sampling: QWEN_SAMPLING,
+    ompCompat: QWEN_COMPAT,
+    reasoningEfforts: ["low", "high", "xhigh"],
+  },
+  {
+    id: "qwen4-35b-a3b-10go",
+    label: "Qwen4 35B-A3B — 10 Go (32 Go RAM)",
+    technical: "Unsloth · Qwen4 35B-A3B (MoE + Engram SSD) · UD-IQ3_XXS · contexte 32K · vision CPU",
+    description: "Profil adapté aux cartes 10 Go avec 32 Go de RAM minimum : contexte 32K et vision sur processeur pour garder plus d'experts sur le GPU.",
+    // Measured 2026-12-04 on RTX 4090 (b12977, 10 GB sim ~9 GiB usable, 32K ctx, vision CPU):
+    // 68.2 tok/s decode (+11% vs 64K+GPU vision), 793 tok/s prompt (+22%), 23/42 layers overflowing, ~18 GiB WorkingSet.
+    main: QWEN4_IQ3_MAIN,
+    ple: QWEN4_ENGRAM,
+    mmproj: QWEN4_MMPROJ,
+    mtp: true,
+    mtpDraftMax: 2,
+    moe: true,
+    moeCtx: 32768,
+    forceVisionOnCpu: true,
+    recommendedVramGb: 10,
+    minVramGb: 10,
+    minRamGb: 28,
     kvKiBPerToken: 15,
     sampling: QWEN_SAMPLING,
     ompCompat: QWEN_COMPAT,

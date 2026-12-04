@@ -592,8 +592,10 @@ function load(plan: EnginePlan, mine: number): Promise<void> {
     const pin = await pinTo(plan, gpuInfo);
 
     // One automatic retry with less VRAM if the engine dies for lack of memory.
+    // Qwen4 (--ple + MTP draft compute) runs ~400 MiB over --fit's projection (measured at 16/12/10 GB).
+    const fitUnaccounted = FIT_UNACCOUNTED_MIB + (plan.model.ple ? 400 : 0);
     for (;;) {
-      const marginMiB = budgetMiB !== null && freeBefore !== null ? Math.max(512, freeBefore - budgetMiB + FIT_UNACCOUNTED_MIB - adjustMiB) : 1024;
+      const marginMiB = budgetMiB !== null && freeBefore !== null ? Math.max(512, freeBefore - budgetMiB + fitUnaccounted - adjustMiB) : 1024;
       const offload = plan.ctx === null && budgetMiB !== null && moeOffload(plan.model, budgetMiB, visionOnGpu(plan), plan.speculative === "dflash");
       if (offload && !status.notice) {
         const ctxK = Math.round((plan.ctx ?? moeCtxOf(plan.model)) / 1024);

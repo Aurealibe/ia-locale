@@ -20,14 +20,18 @@ Ce qu'il faut
 
 Les modèles proposés
 --------------------
-- Qwen4 35B-A3B (24 Go, 16 Go ou 12 Go) : nouveau modèle phare, conseillé par défaut dès
-  12 Go de VRAM (MoE 3B actifs, vision, MTP, contexte natif jusqu'à 1M). Sa table Engram
-  (10,7 Go, partagée entre les 3 versions) reste sur le SSD sans prendre de VRAM ; sur
-  12 et 16 Go, une partie des experts tourne en RAM pour garder 64K de contexte.
-- Swift 1.5 (24 Go ou 16 Go) : modèle dense très précis (affinage de Qwen3.8 27B).
+- Qwen4 35B-A3B (24 Go, 12 et 16 Go, ou profil 10 Go avec 32 Go de RAM) : nouveau modèle
+  phare, conseillé par défaut dès 10 Go de VRAM (MoE 3B actifs, vision, MTP, contexte
+  natif jusqu'à 1M). Sa table Engram (10,7 Go, partagée entre les profils) reste sur le
+  SSD sans prendre de VRAM. Sur 12 et 16 Go, le modèle en 3-bit (UD-IQ3_XXS) garde 64K
+  de contexte en passant quelques experts en RAM (32 Go de RAM conseillés sur 12 Go). Le
+  profil 10 Go fixe le contexte à 32K et garde la vision sur le processeur (32 Go de RAM
+  requis).
+- Swift 1.5 (24 Go ou 16 Go) : modèle dense très précis (affinage de Qwen3.8 27B),
+  conseillé sur les Mac 24 à 32 Go.
 - Qwen3.6 35B-A3B (24 Go, 10 à 16 Go, ou profil 8 Go avec 32 Go de RAM) : modèle MoE rapide.
   Le profil 8 Go fixe le contexte à 32K et garde la vision sur le processeur pour préserver
-  la VRAM. Conseillé pour les cartes de 8 à 10 Go.
+  la VRAM. Conseillé pour les cartes de 8 Go (et 10 Go avec 16 Go de RAM).
 - Versions non censurées (Swift 1.5 16 Go, Qwen3.6 35B-A3B 12 et 16 Go) : mêmes
   modèles, modifiés pour répondre aussi aux demandes que les autres refusent. Jamais
   conseillées par défaut : à choisir soi-même dans IA locale. Tu es responsable de
