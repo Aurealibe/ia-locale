@@ -47,6 +47,9 @@ export function isRocm(variant: RuntimeVariant): boolean {
  * the whole model on the card (fdinfo: 14.7-14.9 GB VRAM, 0.1 GB GTT): RADV does not spill to
  * shared memory as the Windows driver does. An agent writes more than it reads anew (the
  * prompt cache keeps the conversation), so Vulkan stays automatic on Linux, ROCm on request.
+ * With the AMD Linux placement of engine.ts (vision on the CPU, --load-mode none, --fit margin
+ * AMD_LINUX_FIT_MARGIN_MIB) Vulkan reads 2298 tok/s and writes 90.1, same weights and
+ * sampling (perplexity 2.3237 both ways); an agent at work: 1981 read, 87.3 written.
  *
  * b1397 = llama.cpp commit 59b71652 (2026-12-04, includes Qwen4 PR #33626) with ROCm 10.3
  * nightly (carries TheRock #9339 pinned host memory fix). Static checksums from checksums.txt.

@@ -193,7 +193,7 @@ export default function contribute(server: PluginServerContext) {
     const { variant, notice } = await engineVariant(card, values.backend);
     const exe = findServerExe(variant);
     if (!exe) throw new Error("Le moteur llama.cpp n'est pas installé");
-    const next = { ...engine.makePlan(model, exe, variant, values, revision, card.vendor), notice };
+    const next = { ...engine.makePlan(model, exe, variant, values, revision, card.vendor, card.vramTotalMiB), notice };
     if (next.budgetMiB !== null) {
       const min = engine.minBudgetMiB(model, engine.visionOnGpu(next), next.speculative === "dflash");
       if (next.budgetMiB < min) {
@@ -543,7 +543,13 @@ export default function contribute(server: PluginServerContext) {
     const recommendedModel = MODELS.find(fitsRecommended);
     const dflash = values.speculative === "dflash";
     // VRAM maths: a projector on the CPU costs none.
-    const vision = (m: CatalogModel) => values.vision && !values.visionOnCpu && !m.forceVisionOnCpu && !dflash && !!m.mmproj;
+    const vision = (m: CatalogModel) =>
+      values.vision &&
+      !values.visionOnCpu &&
+      !m.forceVisionOnCpu &&
+      !engine.autoVisionOnCpu(m, card?.vendor, variant, card?.vramTotalMiB ?? null) &&
+      !dflash &&
+      !!m.mmproj;
 
     const selected = findModel(values.modelId);
     const budgetOptions: Status["budgetOptions"] = [];

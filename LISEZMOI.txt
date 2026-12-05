@@ -12,9 +12,10 @@ Ce qu'il faut
   570 ou plus sous Linux.
   Cartes AMD Radeon et Intel Arc (Windows), AMD (Linux) : prise en charge expérimentale
   (moteur Vulkan, plus lent que sur NVIDIA). Pilote à jour obligatoire.
-  Linux et Radeon RX 9070 XT, mesuré avec Qwen4 12 et 16 Go : environ 70 tokens/s en
-  écriture, 1 200 en lecture. Le moteur ROCm d'AMD est proposé en option (page IA locale,
-  « Moteur ») : il lit les longs prompts plus vite mais écrit moins vite sous Linux.
+  Linux et Radeon RX 9070 XT, mesuré avec Qwen4 12 et 16 Go : environ 90 tokens/s en
+  écriture, 2 300 en lecture (la vision y tourne sur le processeur pour laisser la carte au
+  modèle). Le moteur ROCm d'AMD est proposé en option (page IA locale, « Moteur ») : il
+  écrit moins vite sous Linux.
   Mac : prise en charge expérimentale (moteur Metal). La mémoire est partagée et macOS en
   laisse environ les deux tiers à l'IA : il faut 24 Go de mémoire pour les modèles
   « 16 Go », 36 Go ou plus pour les modèles « 24 Go » (32 Go : modèles « 16 Go » conseillés).

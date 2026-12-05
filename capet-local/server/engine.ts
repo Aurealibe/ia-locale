@@ -25,6 +25,8 @@ export interface EnginePlan {
   revision: string;
   /** Sampling temperature: user override or the model's recommended value. */
   temperature: number;
+  /** AMD card, Linux, Vulkan engine: tuned placement, see AMD_LINUX_FIT_MARGIN_MIB. */
+  amdLinux: boolean;
   /** Shown with the engine status: why this is not the engine that was asked for. */
   notice?: string;
 }
@@ -100,6 +102,29 @@ export function modelPath(localName: string): string {
   return join(paths.models, localName);
 }
 
+/** AMD card on Linux with the Vulkan engine (Mesa RADV): see AMD_LINUX_FIT_MARGIN_MIB. */
+export function isAmdLinuxVulkan(gpuVendor: GpuVendor | undefined, variant: RuntimeVariant, platform: NodeJS.Platform = process.platform): boolean {
+  return gpuVendor === "amd" && platform === "linux" && variant === "vulkan";
+}
+
+/**
+ * AMD + Linux + Vulkan: a MoE model that moves experts to the CPU even with the whole card
+ * runs its vision projector on the CPU. Its ~0.9 GB of VRAM then holds experts, which every
+ * token uses, where the projector only serves images. RX 9070 XT, Qwen4 35B-A3B 16 GB profile,
+ * 64K, 16K-token prompt: 1265 -> 1595 tok/s read, 72.7 -> 82.4 written. A 2400x1600 screenshot
+ * takes 7.9 s at CPU_IMAGE_TOKENS (9.4 s at full size with the projector on the card, 39 s on
+ * the CPU at full size). Text answers are unchanged: same weights, same sampling.
+ */
+export function autoVisionOnCpu(
+  model: CatalogModel,
+  gpuVendor: GpuVendor | undefined,
+  variant: RuntimeVariant,
+  vramTotalMiB: number | null,
+): boolean {
+  if (!isAmdLinuxVulkan(gpuVendor, variant) || !model.moe || !model.mmproj || vramTotalMiB === null) return false;
+  return moeOffload(model, vramTotalMiB - 1024, true, false);
+}
+
 /** Resolve the user's choices against what the model and disk allow. */
 export function makePlan(
   model: CatalogModel,
@@ -108,6 +133,7 @@ export function makePlan(
   settings: LocalSettings,
   revision: string,
   gpuVendor: GpuVendor,
+  vramTotalMiB: number | null = null,
 ): EnginePlan {
   const dflashReady = !!model.dflash && existsSync(modelPath(model.dflash.localName));
   let speculative: EnginePlan["speculative"];
@@ -132,6 +158,8 @@ export function makePlan(
       // Linux, RX 9070 XT, Qwen4 16 GB profile (13/42 layers on the CPU, see catalog.ts ROCM):
       // MTP loses everywhere. Vulkan 71.7 -> 62.5 tok/s written, 1244 -> 988 read; ROCm 30.1
       // -> 29.6 written, 1716 -> 1429 read. Drafts accepted 45-51 % (~70 % on the RTX 4090).
+      // Same card with the AMD Linux placement (vision on the CPU, --load-mode none, margin
+      // AMD_LINUX_FIT_MARGIN_MIB): still a loss, 90.1 -> 81.7 written, 2298 -> 1887 read.
       speculative = model.mtp && gpuVendor !== "amd" ? "mtp" : "none";
   }
   // DFlash drafts break on image inputs, so it always runs text-only.
@@ -142,11 +170,12 @@ export function makePlan(
     variant,
     speculative,
     vision,
-    visionOnCpu: vision && (settings.visionOnCpu || !!model.forceVisionOnCpu),
+    visionOnCpu: vision && (settings.visionOnCpu || !!model.forceVisionOnCpu || autoVisionOnCpu(model, gpuVendor, variant, vramTotalMiB)),
     ctx: settings.contextMode === "manual" ? settings.contextTokens : null,
     budgetMiB: settings.contextMode === "budget" && settings.vramBudgetGb > 0 ? Math.round(settings.vramBudgetGb * 1024) : null,
     revision,
     temperature: settings.temperature ?? model.sampling.temp,
+    amdLinux: isAmdLinuxVulkan(gpuVendor, variant),
   };
 }
 
@@ -155,6 +184,19 @@ const MIB = 1024 * 1024;
 const OVERHEAD_MIB = 1000;
 /** CUDA context memory --fit does not account for: measured usage ran ~0.5 GiB over the target. */
 const FIT_UNACCOUNTED_MIB = 512;
+/**
+ * AMD + Linux + Vulkan, no draft model: VRAM left free by --fit, in place of the 1 GB system
+ * reserve plus FIT_UNACCOUNTED_MIB and the Engram/MTP allowance, which landed on a 1314 MiB
+ * margin. RADV holds to --fit's estimate: fdinfo shows the engine ~90 MiB over it after
+ * loading and ~170 MiB more at a 58K-token context, with nothing evicted from VRAM.
+ * Measured 2026-12-04, RX 9070 XT 16 GB, Ryzen 7 9800X3D, Mesa 26.3, llama.cpp b12977 Vulkan,
+ * Qwen4 35B-A3B UD-IQ3_XXS 16 GB profile, 64K q8_0, vision on the CPU, --load-mode none
+ * (16K-token prompt, 1500 tokens written, mean of runs 2-3):
+ *   margin 1314: 2098 tok/s read, 83.1 written | 1024: 1641 / 86.3 (mmap)
+ *   768: 2257 / 88.5 | 640: 2304 / 90.1 | 512: 2382 / 92.6
+ * 640 keeps ~0.5 GB for the desktop and apps opened after the model.
+ */
+export const AMD_LINUX_FIT_MARGIN_MIB = 640;
 /** --fit never goes below this context. */
 export const MIN_CTX = 16384;
 /** Context a MoE model keeps by moving experts to the CPU rather than shrinking it. */
@@ -225,7 +267,12 @@ function buildArgs(plan: EnginePlan, marginMiB: number, offload: boolean): strin
     // Keep 4 context checkpoints instead of 32 (~+0.45 GB each on Qwen3.8 hybrids, which
     // pushed a 31 GB PC to the edge after one session), and no extra RAM prompt cache:
     // with one slot the prefix is reused from the live context anyway.
-    "--load-mode", model.moe && (offload || plan.ctx !== null) ? "mmap" : "none",
+    // AMD + Linux + Vulkan: experts left on the CPU are copied into pinned memory instead
+    // (--load-mode none), which the card reads directly for prompts: 1964 -> 2382 tok/s read
+    // at the same speed written (92.6, margin 512), for ~2 GB more RAM on a 16 GB card. The lazy Engram
+    // table stays on the SSD either way (measured: RAM grows by the pinned experts only).
+    // fdinfo counts that pinned memory as GTT: the spill check reads amd-evicted-vram instead.
+    "--load-mode", model.moe && (offload || plan.ctx !== null) && !plan.amdLinux ? "mmap" : "none",
     // Lazy tensors (e.g. Qwen4 per_layer_token_embd Engram, separate --ple or embedded) are
     // automatically mmapped on CPU by llama.cpp b12977 without -ot; passing -ot aborts --fit.
     ...(model.ple ? ["--ple", modelPath(model.ple.localName)] : []),
@@ -496,8 +543,15 @@ async function launch(
     if ((plan.variant === "vulkan" || isRocm(plan.variant)) && proc.pid) {
       const used = await processGpuMemory(proc.pid);
       if (used) {
-        sharedAfterLoadMiB = used.sharedMiB;
-        log.write(`[capet-local] Mémoire après chargement : ${used.dedicatedMiB} Mio sur la carte, ${used.sharedMiB} Mio en mémoire partagée\n`);
+        // Linux amdgpu: only what was meant for VRAM and sits elsewhere is a spill. GTT also
+        // holds the experts --load-mode none pins on purpose for the CPU (AMD + Linux): on a
+        // kernel without amd-evicted-vram, GTT can't tell them apart, so no spill is assumed.
+        sharedAfterLoadMiB = used.evictedMiB ?? (plan.amdLinux ? null : used.sharedMiB);
+        log.write(
+          `[capet-local] Mémoire après chargement : ${used.dedicatedMiB} Mio sur la carte, ${used.sharedMiB} Mio en mémoire partagée` +
+            (used.evictedMiB !== undefined ? ` (dont ${used.evictedMiB} Mio sortis de la carte)` : "") +
+            "\n",
+        );
         // ROCm that put next to nothing on the card runs on the CPU, and says so nowhere.
         if (isRocm(plan.variant) && used.dedicatedMiB < ROCM_MIN_ON_CARD_MIB && !pin.args.includes("none")) {
           rocmDead.add(plan.exe);
@@ -577,7 +631,9 @@ function load(plan: EnginePlan, mine: number): Promise<void> {
     const gpuInfo = await detectGpu();
     const freeBefore = gpuInfo?.vramFreeMiB ?? null;
     // What the engine may put in VRAM: the budget, or nearly all free VRAM in auto mode.
-    let budgetMiB = plan.budgetMiB ?? (freeBefore !== null ? freeBefore - 1024 : null);
+    // AMD + Linux + Vulkan without a draft: --fit's estimate holds, a smaller margin is enough.
+    const amdTight = plan.amdLinux && plan.speculative === "none";
+    let budgetMiB = plan.budgetMiB ?? (freeBefore !== null ? freeBefore - (amdTight ? AMD_LINUX_FIT_MARGIN_MIB : 1024) : null);
     const minMiB = minBudgetMiB(plan.model, visionOnGpu(plan), plan.speculative === "dflash");
 
     // Windows reserves virtual memory as large as the VRAM the engine uses. When
@@ -603,7 +659,7 @@ function load(plan: EnginePlan, mine: number): Promise<void> {
 
     // One automatic retry with less VRAM if the engine dies for lack of memory.
     // Qwen4 (Engram + MTP draft compute) peaks ~550-650 MiB over --fit's projection (measured at 16/12/10/8 GB Windows + WSL2 Linux).
-    const fitUnaccounted = FIT_UNACCOUNTED_MIB + (hasPle(plan.model) ? 650 : 0);
+    const fitUnaccounted = amdTight ? 0 : FIT_UNACCOUNTED_MIB + (hasPle(plan.model) ? 650 : 0);
     for (;;) {
       const marginMiB = budgetMiB !== null && freeBefore !== null ? Math.max(512, freeBefore - budgetMiB + fitUnaccounted - adjustMiB) : 1024;
       const offload = plan.ctx === null && budgetMiB !== null && moeOffload(plan.model, budgetMiB, visionOnGpu(plan), plan.speculative === "dflash");
