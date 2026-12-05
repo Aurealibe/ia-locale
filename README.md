@@ -30,6 +30,8 @@ complémentaires » puis « Exécuter quand même ».
 - Une carte **NVIDIA** de 8 Go ou plus (pilote récent ; **32 Go de RAM requis sur 8 et 10 Go de VRAM** pour le profil Qwen4 contexte 32K + vision CPU), ou un **Mac à puce Apple**
   (24 Go de mémoire minimum, 36 Go pour les modèles « 24 Go »).
 - Cartes AMD (Windows et Linux), Intel Arc (Windows seulement) et Mac : prise en charge **expérimentale**.
+  Sous Linux, une carte AMD tourne avec le moteur Vulkan (Mesa RADV) ; le moteur ROCm d'AMD est
+  proposé en option (page IA locale, « Moteur »).
 - 16 Go de RAM minimum (32 Go conseillés sur 12 Go, **32 Go obligatoires sur 8 et 10 Go de VRAM**) ; 40 Go d'espace disque libre (les modèles Qwen4 pèsent 28 à 33 Go avec leur table Engram partagée sur SSD ; les autres modèles pèsent 11 à 16 Go).
 - Sur un Linux minimal, l'installateur indique les bibliothèques système à installer
   (libnss3, libasound2, libgomp1 sur Ubuntu).
@@ -39,14 +41,15 @@ complémentaires » puis « Exécuter quand même ».
 | Windows | NVIDIA | testé |
 | Linux | NVIDIA | testé (Ubuntu 24.04) |
 | Windows | AMD, Intel Arc | expérimental |
-| Linux | AMD | expérimental |
+| Linux | AMD | testé (Arch Linux, RX 9070 XT, Vulkan ; ROCm en option) |
 | macOS | Apple M1 et plus récents | expérimental, à tester |
 
 Détails, modèles proposés et dépannage : [LISEZMOI.txt](LISEZMOI.txt).
 
 ### Vitesse mesurée : Linux, AMD Radeon RX 9070 XT 16 Go
 
-Ryzen 7 9800X3D, 32 Go de RAM, Arch Linux, Mesa RADV 26.3. Qwen4 35B-A3B 12 et 16 Go
+Mesuré par un contributeur ([PR #3](https://github.com/Capetlevrai/ia-locale/pull/3)), réglage livré à partir de la prochaine
+version (après la 0.3.17). Ryzen 7 9800X3D, 32 Go de RAM, Arch Linux, Mesa RADV 26.3. Qwen4 35B-A3B 12 et 16 Go
 (UD-IQ3_XXS), 64K de contexte, cache KV q8_0. Réglage automatique du plugin sur AMD + Linux :
 vision sur le processeur, experts restants en mémoire épinglée, marge de 640 Mo (environ
 5 couches sur 42 sur le processeur, contre 13 avant). Prompt de 16K tokens puis 1 500 tokens
@@ -64,14 +67,9 @@ lecture ; même réglage chargé par Paseo : 2 299 en lecture, 92,4 en écriture
 (2,3237) avec l'ancien et le nouveau réglage. Une capture d'écran se lit en 8 s environ
 (1 024 tokens d'image). Le MTP reste coupé sur AMD, et Vulkan reste le choix automatique.
 
-## Sans Paseo : Orca ou Oh My Pi seul (Linux)
-
-`bash CapetLocal-Setup.sh --orca` installe tout sauf Paseo. Le plugin tourne en service
-utilisateur systemd (`capet-local/standalone/serve.ts`, qui joue le rôle de l'hôte Paseo :
-réglages lus dans `CapetLocal/settings.json`), sur la même passerelle `127.0.0.1:8190`.
-La commande `omp` (`~/.local/bin/omp`) est la commande exacte de l'agent « IA locale » de
-Paseo ; Orca la détecte et ses agents OMP tournent alors sur le modèle local. `ia-locale`
-affiche l'état et la vitesse, et libère la VRAM (`ia-locale stop`).
+Ces chiffres viennent d'une seule carte et d'une seule configuration. Entre Vulkan et ROCm, le
+plus rapide dépend du modèle de Radeon, du pilote et du système : essaie les deux (page IA
+locale, « Moteur ») et garde celui qui va le plus vite chez toi.
 
 ## Au quotidien
 
@@ -118,9 +116,32 @@ Aucun n'est installé par le plugin.
 - **Désinstaller sous Windows** : ouvre `%LOCALAPPDATA%\CapetLocal` et double-clique sur
   `Desinstaller.cmd` (il demande si tu veux garder les modèles).
 - **Désinstaller sous Mac et Linux** : `bash CapetLocal-Setup.sh --uninstall`
-  (`--keep-models` garde les modèles).
+  (`--keep-models` garde les modèles). En mode `--orca`, il retire aussi le service
+  `capet-local`, la commande `omp` de l'IA locale et `ia-locale`.
 
 Paseo, Bun et Node.js restent installés : ils servent à d'autres choses.
+
+## Sans Paseo (Linux, optionnel)
+
+Paseo reste la façon conseillée d'utiliser l'IA locale. Si tu travailles déjà avec un autre outil
+qui lance l'agent Oh My Pi (par exemple [Orca](https://orca.dev)), ou directement dans un terminal,
+`bash CapetLocal-Setup.sh --orca` installe tout sauf Paseo. Le plugin tourne en service
+utilisateur systemd (`capet-local/standalone/serve.ts`, qui joue le rôle de l'hôte Paseo :
+réglages lus dans `CapetLocal/settings.json`), sur la même passerelle `127.0.0.1:8190`.
+La commande `omp` (`~/.local/bin/omp`) est la commande exacte de l'agent « IA locale » de
+Paseo : tout ce qui lance `omp` tourne alors sur le modèle local. `ia-locale`
+affiche l'état et la vitesse, et libère la VRAM (`ia-locale stop`).
+
+- **Installer** : `bash CapetLocal-Setup.sh --orca`, puis lance `omp` (ou un agent « OMP » dans Orca). Un `omp`
+  déjà présent qui ne vient pas de l'IA locale n'est jamais remplacé.
+- **Réglages** : `~/.local/share/CapetLocal/settings.json`, au format `{ "version": 1, "values": { … } }`
+  avec les mêmes clés que la page IA locale (`modelId`, `contextMode`, `vramBudgetGb`, `backend`,
+  `mcp`…). Relus tout seuls, appliqués au prochain chargement du modèle.
+- **Au quotidien** : `ia-locale status` (modèle, contexte, VRAM), `ia-locale speed` (vitesse),
+  `ia-locale stop` (libère la carte ; le modèle revient au prochain message), `ia-locale logs`.
+- **Connexion à distance (SSH)** : `loginctl enable-linger` une fois, pour que le service tourne sans
+  session ouverte.
+- Le plugin ne peut tourner qu'à un endroit à la fois (port 8190) : Paseo **ou** le service.
 
 ## Code source
 
@@ -129,7 +150,7 @@ Tout ce que l'installateur exécute est ici, en clair :
 | Chemin | Rôle |
 |---|---|
 | `install.ps1` | Installation Windows en 7 étapes (Paseo, carte graphique, mémoire, Oh My Pi, Node.js, plugin, moteur et modèle) |
-| `install.sh` | Même installation pour Linux et Mac (et désinstallation avec `--uninstall`) |
+| `install.sh` | Même installation pour Linux et Mac (et désinstallation avec `--uninstall`, sans Paseo avec `--orca`) |
 | `uninstall.ps1`, `Desinstaller.cmd` | Désinstallation sous Windows |
 | `setup/Setup.cs` | Petit programme qui embarque `install.ps1` et le plugin dans `CapetLocal-Setup.exe` |
 | `setup/unix-header.sh`, `setup/install-helper.mjs` | En-tête et assistant de `CapetLocal-Setup.sh` |

@@ -14,8 +14,9 @@ Ce qu'il faut
   (moteur Vulkan, plus lent que sur NVIDIA). Pilote à jour obligatoire.
   Linux et Radeon RX 9070 XT, mesuré avec Qwen4 12 et 16 Go : environ 90 tokens/s en
   écriture, 2 300 en lecture (la vision y tourne sur le processeur pour laisser la carte au
-  modèle). Le moteur ROCm d'AMD est proposé en option (page IA locale, « Moteur ») : il
-  écrit moins vite sous Linux.
+  modèle ; réglage livré à partir de la prochaine version). Le moteur ROCm d'AMD est proposé
+  en option (page IA locale, « Moteur ») : il écrit moins vite sur cette carte. Selon ta
+  Radeon, ton pilote et ton système, le plus rapide des deux change : essaie les deux.
   Mac : prise en charge expérimentale (moteur Metal). La mémoire est partagée et macOS en
   laisse environ les deux tiers à l'IA : il faut 24 Go de mémoire pour les modèles
   « 16 Go », 36 Go ou plus pour les modèles « 24 Go » (32 Go : modèles « 16 Go » conseillés).
@@ -70,22 +71,6 @@ Installation sur Mac ou Linux
      bash CapetLocal-Setup.sh --data-dir /chemin/vers/CapetLocal
 3. À la fin, Paseo s'ouvre : crée un agent et choisis « IA locale ».
 
-Sans Paseo, avec Orca (Linux)
------------------------------
-Tu travailles déjà avec Orca (ou Oh My Pi dans un terminal) ? Installe sans Paseo :
-     bash CapetLocal-Setup.sh --orca
-- Le plugin tourne alors en service utilisateur (capet-local) : même moteur, même modèle,
-  mêmes réglages et garde-fous qu'avec Paseo, sur la même adresse locale.
-- La commande omp utilise l'IA locale : dans Orca, crée un agent « OMP ». Si une commande
-  omp existait déjà, elle n'est pas touchée (l'installateur le signale).
-- Réglages : CapetLocal/settings.json, mêmes noms que dans la page IA locale de Paseo
-  (modelId, contextMode, vramBudgetGb, backend, mcp…). Pris en compte au prochain
-  chargement du modèle.
-- ia-locale status (état, VRAM), ia-locale speed (vitesse), ia-locale stop (libère la
-  carte avant de jouer ; le modèle revient tout seul au prochain message).
-- Orca sur un autre ordinateur, connecté en SSH : pour que le service tourne même sans
-  session ouverte, tape une fois loginctl enable-linger.
-
 Bon à savoir
 ------------
 - Tout est automatique : contexte, accélération MTP, marge de mémoire. Si la carte
@@ -113,6 +98,23 @@ Bon à savoir
 - Mises à jour : l'écran IA locale affiche la version installée et prévient quand un
   nouvel installateur existe (une simple question à GitHub, rien n'est envoyé sur ton PC).
   Relance le nouvel installateur : il met à jour sans retélécharger les modèles.
+
+Sans Paseo (Linux, optionnel)
+-----------------------------
+Paseo reste la façon conseillée. Si tu travailles déjà avec un autre outil qui lance
+l'agent Oh My Pi (Orca par exemple), ou dans un terminal, tu peux installer sans Paseo :
+     bash CapetLocal-Setup.sh --orca
+- Le plugin tourne alors en service utilisateur (capet-local) : même moteur, même modèle,
+  mêmes réglages et garde-fous qu'avec Paseo, sur la même adresse locale.
+- La commande omp utilise l'IA locale : dans Orca, crée un agent « OMP ». Si une commande
+  omp existait déjà, elle n'est pas touchée (l'installateur le signale).
+- Réglages : CapetLocal/settings.json, mêmes noms que dans la page IA locale de Paseo
+  (modelId, contextMode, vramBudgetGb, backend, mcp…). Pris en compte au prochain
+  chargement du modèle.
+- ia-locale status (état, VRAM), ia-locale speed (vitesse), ia-locale stop (libère la
+  carte avant de jouer ; le modèle revient tout seul au prochain message).
+- Utilisé depuis un autre ordinateur, connecté en SSH : pour que le service tourne même sans
+  session ouverte, tape une fois loginctl enable-linger.
 
 Désinstaller
 ------------
